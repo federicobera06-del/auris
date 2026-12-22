@@ -3,8 +3,10 @@
  *  - sfondo: drone wavetable evolutivo a 3 voci che circolano su una scala
  *    (cambia a ogni pagina; random di default, forzabile dalle impostazioni)
  *  - sonorizzazione delle transizioni con sintesi FM a modulazione forte
- *  - catena master: filtro (passa-basso/alto/banda) → compressore → uscita
+ *  - catena master: amplificazione (LFO 2) → filtro (LFO 1) → compressore → uscita
+ *  - effetti post-filtro: riverbero plate, delay tape (con feedback, saturazione, wow/flutter)
  *  - mixer: drone, bit crush leggero sul drone, generatore di battimenti binaurali
+ *  - due LFO (sinusoidale o sample & hold): uno modula il filtro, l'altro l'amplificazione
  *  - riverbero sintetico e limiti di guadagno
  *  - API di basso livello usata dal Laboratorio (voice, noise, ctx)
  * Nessun campione esterno: tutto è sintetizzato, funziona offline.
@@ -13,13 +15,17 @@ window.AurisAudio = (function () {
   "use strict";
 
   var A = {
-    ctx: null, master: null, comp: null, wetIn: null, wetGain: null, dry: null,
+    ctx: null, master: null, ampMod: null, comp: null, wetIn: null, wetGain: null, dry: null,
     filterNode: null, droneDry: null, crushIn: null, crushGain: null, binGain: null,
+    plateIn: null, plateConv: null, plateGain: null, delayIn: null, delayGain: null,
     enabled: false, volume: 0.55, ambience: true, ready: false,
     droneLevel: 0.55, crushLevel: 0.12, binauralLevel: 0.25, beatRate: 6,
+    plateLevel: 0.16, delayLevel: 0.14, delayTime: 0.36,
+    lfo1: { wave: "sine", rate: 0.12, depth: 0.35 },
+    lfo2: { wave: "sine", rate: 0.18, depth: 0.25 },
     scaleSetting: "random", currentScale: null, currentScaleLabel: "",
     filterCfg: { enabled: true, type: "lowpass", freq: 1, q: 0.7 },
-    _noiseBuf: null, _lastHover: 0, _amb: null, _bin: null,
+    _noiseBuf: null, _lastHover: 0, _amb: null, _bin: null, _lfo: null, _tape: null,
     _current: "home", _sceneRoute: "home", _lastUi: 0
   };
 
@@ -27,6 +33,10 @@ window.AurisAudio = (function () {
   var MASTER_MAX = 0.85;
   var BIN_BASE = 180;            // Hz del generatore di battimenti binaurali
   var CRUSH_BITS = 7;            // bit crush leggero
+  var SH_RATE = 8000, SH_STEP = 40, SH_STEP_RATE = SH_RATE / SH_STEP; // sample & hold: 200 passi/s a velocità 1
+  var LFO1_CENTS = 3600;         // LFO 1: profondità 100% = ±3 ottave sul taglio del filtro
+  var LFO_RATE_MIN = 0.05, LFO_RATE_MAX = 12;
+  var FX_PLATE = 0.7, FX_DELAY = 0.75; // coefficienti di mandata dei due effetti
 
   /* ------------------------------------------------------------- scale */
   var SCALES = [
@@ -79,9 +89,13 @@ window.AurisAudio = (function () {
     A.filterNode.type = "lowpass"; A.filterNode.frequency.value = 16000; A.filterNode.Q.value = 0.7;
     A.filterNode.connect(A.comp);
 
+    // amplificazione modulata dall'LFO 2 (tra master e filtro)
+    A.ampMod = c.createGain(); A.ampMod.gain.value = 1;
+    A.ampMod.connect(A.filterNode);
+
     A.master = c.createGain();
     A.master.gain.value = 0.0001;
-    A.master.connect(A.filterNode);
+    A.master.connect(A.ampMod);
 
     A.dry = c.createGain(); A.dry.gain.value = 0.92; A.dry.connect(A.master);
 
@@ -110,9 +124,68 @@ window.AurisAudio = (function () {
     bL.start(); bR.start();
     A._bin = { L: bL, R: bR };
 
+    // effetti: mandate dal filtro master (post-filtro) verso il compressore
+    A.plateIn = c.createGain(); A.plateIn.gain.value = 1;
+    A.plateConv = c.createConvolver();
+    A.plateConv.buffer = makePlateIR(c, 1.9);
+    A.plateGain = c.createGain(); A.plateGain.gain.value = 0.0001;
+    A.filterNode.connect(A.plateIn); A.plateIn.connect(A.plateConv);
+    A.plateConv.connect(A.plateGain); A.plateGain.connect(A.comp);
+
+    A.delayIn = c.createGain(); A.delayIn.gain.value = 1;
+    A.delayGain = c.createGain(); A.delayGain.gain.value = 0.0001;
+    A.delayGain.connect(A.comp);
+    A.filterNode.connect(A.delayIn);
+    var tapeShape = tapeCurve();
+    var tapeLines = [];
+    [[0.88, -0.72], [1.18, 0.72]].forEach(function (spec) {
+      var dl = c.createDelay(2.0);
+      dl.delayTime.value = clamp(A.delayTime * spec[0], 0.01, 1.95);
+      var fbLp = c.createBiquadFilter(); fbLp.type = "lowpass"; fbLp.frequency.value = 2300; fbLp.Q.value = 0.4;
+      var fbShape = c.createWaveShaper(); fbShape.curve = tapeShape; fbShape.oversample = "2x";
+      var fbGain = c.createGain(); fbGain.gain.value = 0.42;
+      var p = panNode(spec[1]);
+      A.delayIn.connect(dl);
+      dl.connect(fbLp); fbLp.connect(fbShape); fbShape.connect(fbGain); fbGain.connect(dl);
+      dl.connect(p); p.connect(A.delayGain);
+      tapeLines.push({ delay: dl, base: spec[0], pan: p });
+    });
+    // wow lento e flutter rapido sulle due testine
+    var wow = c.createOscillator(); wow.type = "sine"; wow.frequency.value = 0.33;
+    var wowG = c.createGain(); wowG.gain.value = 0.0024;
+    var flut = c.createOscillator(); flut.type = "sine"; flut.frequency.value = 6.3;
+    var flutG = c.createGain(); flutG.gain.value = 0.00022;
+    wow.connect(wowG); flut.connect(flutG);
+    wow.start(); flut.start();
+    tapeLines.forEach(function (ln) { wowG.connect(ln.delay.delayTime); flutG.connect(ln.delay.delayTime); });
+    A._tape = { lines: tapeLines, wow: wow, flutter: flut };
+
+    // due LFO: LFO 1 → taglio del filtro (in cents), LFO 2 → amplificazione
+    var shBuf = makeSHBuffer(c);
+    function buildLfo(target, n) {
+      var sine = c.createOscillator(); sine.type = "sine"; sine.frequency.value = 0.2;
+      var sineG = c.createGain(); sineG.gain.value = 1;
+      var sh = c.createBufferSource(); sh.buffer = shBuf; sh.loop = true;
+      sh.playbackRate.value = 0.2 / SH_STEP_RATE;
+      var smooth = c.createBiquadFilter(); smooth.type = "lowpass"; smooth.frequency.value = 800; smooth.Q.value = 0.4;
+      var shG = c.createGain(); shG.gain.value = 0;
+      var out = c.createGain(); out.gain.value = 1;
+      var depth = c.createGain(); depth.gain.value = 0;
+      sine.connect(sineG); sineG.connect(out);
+      sh.connect(smooth); smooth.connect(shG); shG.connect(out);
+      out.connect(depth); depth.connect(target);
+      sine.start(); sh.start();
+      return { sine: sine, sineGain: sineG, sh: sh, shGain: shG, depth: depth, n: n };
+    }
+    A._lfo = {};
+    A._lfo[1] = buildLfo(A.filterNode.detune, 1);
+    A._lfo[2] = buildLfo(A.ampMod.gain, 2);
+
     A.ready = true;
     applyMix();
     applyFilter();
+    applyFx();
+    applyLfo();
     return c;
   };
 
@@ -145,6 +218,51 @@ window.AurisAudio = (function () {
       curve[i] = Math.round(x * levels) / levels;
     }
     return curve;
+  }
+
+  /* Riverbero plate: risposta all'impulso densa e luminosa, senza riflessioni
+     discrete; i bassi sono tenuti fuori e gli alti si spengono prima della coda. */
+  function makePlateIR(c, seconds) {
+    var len = Math.floor(c.sampleRate * seconds);
+    var buf = c.createBuffer(2, len, c.sampleRate);
+    var fadeLen = Math.max(1, Math.floor(c.sampleRate * 0.003));
+    for (var ch = 0; ch < 2; ch++) {
+      var d = buf.getChannelData(ch);
+      var lp1 = 0, lp2 = 0, hp = 0;
+      for (var i = 0; i < len; i++) {
+        var t = i / len;
+        var n = Math.random() * 2 - 1;
+        var cut = 0.9 - 0.76 * t;            // passa-basso che si chiude man mano (damping)
+        lp1 += (n - lp1) * cut;
+        lp2 += (lp1 - lp2) * cut;
+        hp += (lp2 - hp) * 0.03;             // toglie i bassi (≈ 230 Hz a 48 kHz)
+        var env = Math.exp(-t * 4.6) * (1 - t); // ~ -45 dB in coda
+        var fade = i < fadeLen ? i / fadeLen : 1;
+        d[i] = (lp2 - hp) * env * fade;
+      }
+    }
+    return buf;
+  }
+
+  /* Saturazione morbida simile al nastro magnetico: guadagno unitario ai bassi livelli. */
+  function tapeCurve() {
+    var n = 2048, curve = new Float32Array(n);
+    for (var i = 0; i < n; i++) {
+      var x = (i / (n - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * 3.2) / 3.2;
+    }
+    return curve;
+  }
+
+  /* Buffer per il sample & hold: 128 gradini costanti di 40 campioni a 8 kHz
+     (200 passi al secondo a velocità 1), valori casuali in [-1, 1]. */
+  function makeSHBuffer(c) {
+    var steps = 128, buf = c.createBuffer(1, steps * SH_STEP, SH_RATE), d = buf.getChannelData(0);
+    for (var s = 0; s < steps; s++) {
+      var v = Math.random() * 2 - 1;
+      for (var k = 0; k < SH_STEP; k++) d[s * SH_STEP + k] = v;
+    }
+    return buf;
   }
 
   function noiseBuffer() {
@@ -245,6 +363,58 @@ window.AurisAudio = (function () {
     applyFilter();
   };
 
+  /* ------------------------------------------------------------ effetti */
+  function applyFx() {
+    if (!A.ready) return;
+    rampParam(A.plateGain, A.plateLevel * FX_PLATE);
+    rampParam(A.delayGain, A.delayLevel * FX_DELAY);
+    if (A._tape) {
+      var t = now();
+      A._tape.lines.forEach(function (ln) {
+        try { ln.delay.delayTime.setTargetAtTime(clamp(A.delayTime * ln.base, 0.01, 1.9), t, 0.09); } catch (e) {}
+      });
+    }
+  }
+
+  A.setPlateLevel = function (v) { A.plateLevel = clamp(Number(v) || 0, 0, 1); applyFx(); };
+  A.setDelayLevel = function (v) { A.delayLevel = clamp(Number(v) || 0, 0, 1); applyFx(); };
+  A.setDelayTime = function (v) { A.delayTime = clamp(Number(v) || 0.36, 0.12, 0.8); applyFx(); };
+
+  /* --------------------------------------------------------------- LFO */
+  function applyLfo() {
+    if (!A.ready || !A._lfo) return;
+    var t = now();
+    [1, 2].forEach(function (n) {
+      var cfg = n === 1 ? A.lfo1 : A.lfo2, l = A._lfo[n];
+      if (!cfg || !l) return;
+      try {
+        l.sine.frequency.setTargetAtTime(cfg.rate, t, 0.03);
+        l.sh.playbackRate.setTargetAtTime(cfg.rate / SH_STEP_RATE, t, 0.03);
+        l.sineGain.gain.setTargetAtTime(cfg.wave === "sh" ? 0 : 1, t, 0.02);
+        l.shGain.gain.setTargetAtTime(cfg.wave === "sh" ? 1 : 0, t, 0.02);
+        if (n === 1) {
+          // il taglio del filtro oscilla in ottave (detune in cents)
+          l.depth.gain.setTargetAtTime(cfg.depth * LFO1_CENTS, t, 0.04);
+        } else {
+          // ampiezza tra (1 - depth) e 1, così non supera mai il livello nominale
+          l.depth.gain.setTargetAtTime(cfg.depth * 0.5, t, 0.04);
+          A.ampMod.gain.setTargetAtTime(1 - cfg.depth * 0.5, t, 0.04);
+        }
+      } catch (e) {}
+    });
+  }
+
+  /** Configura l'LFO 1 (filtro) o 2 (amplificazione): { wave: "sine"|"sh", rate, depth }. */
+  A.setLfo = function (which, cfg) {
+    var c = which === 2 ? A.lfo2 : A.lfo1;
+    if (cfg) {
+      if (cfg.wave === "sine" || cfg.wave === "sh") c.wave = cfg.wave;
+      if (cfg.rate != null) c.rate = clamp(Number(cfg.rate) || LFO_RATE_MIN, LFO_RATE_MIN, LFO_RATE_MAX);
+      if (cfg.depth != null) c.depth = clamp(Number(cfg.depth) || 0, 0, 1);
+    }
+    applyLfo();
+  };
+
   /* ---------------------------------------------------- drone wavetable */
   /* Ogni voce del drone è un oscillatore a tabella d'onda (PeriodicWave) che
      sfuma lentamente tra due timbri (tilt armonico diverso) e circola tra
@@ -291,7 +461,7 @@ window.AurisAudio = (function () {
   }
 
   function setVoiceFreq(v, f, glide) {
-    var t = now(), g = glide == null ? 1.8 : glide;
+    var t = now(), g = glide == null ? 0.6 : glide;
     [v.oa, v.ob].forEach(function (o) {
       try {
         o.frequency.cancelScheduledValues(t);
@@ -349,9 +519,9 @@ window.AurisAudio = (function () {
     var nd = cand[Math.floor(Math.random() * cand.length)];
     amb.degree[i] = nd;
     var v = amb.voices[i];
-    setVoiceFreq(v, droneFreq(amb, nd, v.mul), 1.7 + Math.random() * 1.3);
+    setVoiceFreq(v, droneFreq(amb, nd, v.mul), 0.55 + Math.random() * 0.35);
     var pan = (Math.random() * 1.1 - 0.55);
-    try { if (v.pan && v.pan.pan) v.pan.pan.setTargetAtTime(pan, now(), 1.6); } catch (e) {}
+    try { if (v.pan && v.pan.pan) v.pan.pan.setTargetAtTime(pan, now(), 0.6); } catch (e) {}
   }
 
   function scheduleDrone() {
@@ -447,14 +617,14 @@ window.AurisAudio = (function () {
     var changed = route !== A._sceneRoute;
     A._current = route;
     A._sceneRoute = route;
-    if (changed && A._amb) retuneVoices(1.7);
+    if (changed && A._amb) retuneVoices(0.6);
   };
 
   A.setScaleSetting = function (id) {
     if (!SCALE_BY_ID[id]) id = "random";
     var prev = A.scaleSetting;
     A.scaleSetting = id;
-    if (A._amb && (id !== "random" || prev !== "random")) retuneVoices(1.1);
+    if (A._amb && (id !== "random" || prev !== "random")) retuneVoices(0.45);
   };
 
   /* ------------------------------------------------------- primitives */

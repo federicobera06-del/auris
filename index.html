@@ -79,11 +79,6 @@
           <input type="range" id="mix-drone" min="0" max="1" step="0.01" value="0.55">
           <output id="mix-drone-out" for="mix-drone">55%</output>
         </label>
-        <label class="vol-row" for="mix-crush">
-          <span class="vol-label">Bit crush</span>
-          <input type="range" id="mix-crush" min="0" max="1" step="0.01" value="0.12">
-          <output id="mix-crush-out" for="mix-crush">12%</output>
-        </label>
         <label class="vol-row" for="mix-binaural">
           <span class="vol-label">Battiti binaurali</span>
           <input type="range" id="mix-binaural" min="0" max="1" step="0.01" value="0.25">
@@ -97,6 +92,76 @@
         <p class="panel-note panel-note-tight">I battimenti binaurali si percepiscono solo in cuffia. Volume basso: sono un esperimento, non una terapia.</p>
 
         <div class="panel-sep"></div>
+        <div class="panel-subhead">Effetti</div>
+        <label class="vol-row" for="mix-crush">
+          <span class="vol-label">Bit crush</span>
+          <input type="range" id="mix-crush" min="0" max="1" step="0.01" value="0.12">
+          <output id="mix-crush-out" for="mix-crush">12%</output>
+        </label>
+        <label class="vol-row" for="fx-plate">
+          <span class="vol-label">Riverbero plate</span>
+          <input type="range" id="fx-plate" min="0" max="1" step="0.01" value="0.16">
+          <output id="fx-plate-out" for="fx-plate">16%</output>
+        </label>
+        <label class="vol-row" for="fx-delay">
+          <span class="vol-label">Delay tape</span>
+          <input type="range" id="fx-delay" min="0" max="1" step="0.01" value="0.14">
+          <output id="fx-delay-out" for="fx-delay">14%</output>
+        </label>
+        <label class="vol-row" for="fx-delay-time">
+          <span class="vol-label">Tempo tape</span>
+          <input type="range" id="fx-delay-time" min="0.12" max="0.75" step="0.01" value="0.36">
+          <output id="fx-delay-time-out" for="fx-delay-time">360 ms</output>
+        </label>
+        <p class="panel-note panel-note-tight">Bit crush: quantizzazione a 7 bit del solo drone. Riverbero plate: coda densa e luminosa. Delay tape: due testine con ripetizioni filtrate e saturate, più wow e flutter.</p>
+
+        <div class="panel-sep"></div>
+        <div class="panel-subhead">Modulazione</div>
+        <div class="lfo-card">
+          <div class="lfo-title">LFO 1 <span>· filtro</span></div>
+          <label class="vol-row vol-row-select" for="lfo1-wave">
+            <span class="vol-label">Forma</span>
+            <select id="lfo1-wave" class="mini-select" aria-label="Forma del LFO 1">
+              <option value="sine">Sinusoidale</option>
+              <option value="sh">Sample &amp; hold</option>
+            </select>
+            <span></span>
+          </label>
+          <label class="vol-row" for="lfo1-rate">
+            <span class="vol-label">Velocità</span>
+            <input type="range" id="lfo1-rate" min="0.05" max="12" step="0.01" value="0.12">
+            <output id="lfo1-rate-out" for="lfo1-rate">0,12 Hz</output>
+          </label>
+          <label class="vol-row" for="lfo1-depth">
+            <span class="vol-label">Profondità</span>
+            <input type="range" id="lfo1-depth" min="0" max="1" step="0.01" value="0.35">
+            <output id="lfo1-depth-out" for="lfo1-depth">35%</output>
+          </label>
+        </div>
+        <div class="lfo-card">
+          <div class="lfo-title">LFO 2 <span>· amplificazione</span></div>
+          <label class="vol-row vol-row-select" for="lfo2-wave">
+            <span class="vol-label">Forma</span>
+            <select id="lfo2-wave" class="mini-select" aria-label="Forma del LFO 2">
+              <option value="sine">Sinusoidale</option>
+              <option value="sh">Sample &amp; hold</option>
+            </select>
+            <span></span>
+          </label>
+          <label class="vol-row" for="lfo2-rate">
+            <span class="vol-label">Velocità</span>
+            <input type="range" id="lfo2-rate" min="0.05" max="12" step="0.01" value="0.18">
+            <output id="lfo2-rate-out" for="lfo2-rate">0,18 Hz</output>
+          </label>
+          <label class="vol-row" for="lfo2-depth">
+            <span class="vol-label">Profondità</span>
+            <input type="range" id="lfo2-depth" min="0" max="1" step="0.01" value="0.25">
+            <output id="lfo2-depth-out" for="lfo2-depth">25%</output>
+          </label>
+        </div>
+        <p class="panel-note panel-note-tight">LFO 1 sposta il taglio del filtro su e giù in ottave (con il filtro attivo: si sente di più a metà apertura). LFO 2 fa respirare il volume dell'intero segnale (tremolo). Sample &amp; hold salta a valori casuali a ogni passo; la velocità indica i passi al secondo. Entrambi gli LFO sono attivi con profondità 0%.</p>
+
+        <div class="panel-sep"></div>
         <label class="scale-row" for="opt-scale">
           <span class="vol-label">Scala del drone</span>
           <select id="opt-scale" class="mini-select" aria-label="Scala del drone"></select>
@@ -104,7 +169,7 @@
         <p class="panel-hint" id="drone-scale-now">Ora: —</p>
 
         <button type="button" class="btn btn-sm btn-ghost btn-block" id="btn-test">Prova suono</button>
-        <p class="panel-note">Il drone di fondo è sintetizzato in tempo reale con tabelle d'onda che evolvono e tre note che circolano sulla scala scelta (random a ogni pagina, oppure forzata). I suoni dell'interfaccia usano sintesi FM con modulazioni forti. Nessun file audio scaricato: il primo gesto sulla pagina attiva l'audio.</p>
+        <p class="panel-note">Il drone di fondo è sintetizzato in tempo reale con tabelle d'onda che evolvono e tre note che circolano sulla scala scelta (random a ogni pagina, oppure forzata), con glide breve. I suoni dell'interfaccia usano sintesi FM con modulazioni forti. Effetti e LFO agiscono su tutto il segnale dopo il filtro. Nessun file audio scaricato: il primo gesto sulla pagina attiva l'audio.</p>
       </div>
 
       <div id="filter-panel" class="audio-panel filter-panel" hidden role="dialog" aria-label="Filtro audio">

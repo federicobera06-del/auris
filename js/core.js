@@ -36,6 +36,9 @@
     audio: true, volume: 0.55, ambience: true, audioVersion: AUDIO_VERSION,
     droneLevel: 0.55, crushLevel: 0.12, binauralLevel: 0.25, beatRate: 6, scale: "random",
     filterOn: true, filterType: "lowpass", filterFreq: 1, filterQ: 0.7,
+    plateLevel: 0.16, delayLevel: 0.14, delayTime: 0.36,
+    lfo1Wave: "sine", lfo1Rate: 0.12, lfo1Depth: 0.35,
+    lfo2Wave: "sine", lfo2Rate: 0.18, lfo2Depth: 0.25,
     rss: true, proxy: (N.config && N.config.DEFAULT_PROXY) || ""
   };
   var progress = { chapters: {}, modules: {}, saved: {} };
@@ -105,6 +108,11 @@
     if (hz >= 1000) return (hz / 1000).toFixed(hz >= 10000 ? 0 : 1).replace(".", ",") + " kHz";
     return Math.round(hz) + " Hz";
   }
+  function rateLabel(v) {
+    v = Number(v) || 0;
+    return (v < 1 ? v.toFixed(2) : v.toFixed(1)).replace(".", ",") + " Hz";
+  }
+  function msLabel(v) { return Math.round((Number(v) || 0) * 1000) + " ms"; }
   function fillScaleOptions(sel) {
     if (!sel || sel.options.length) return;
     (A.SCALES || []).forEach(function (s) {
@@ -131,6 +139,20 @@
     var mr = qs("#mix-beat"); if (mr) mr.value = settings.beatRate;
     var mro = qs("#mix-beat-out"); if (mro) mro.textContent = String(settings.beatRate).replace(".", ",") + " Hz";
 
+    var xp = qs("#fx-plate"); if (xp) xp.value = settings.plateLevel;
+    var xpo = qs("#fx-plate-out"); if (xpo) xpo.textContent = pct(settings.plateLevel);
+    var xd = qs("#fx-delay"); if (xd) xd.value = settings.delayLevel;
+    var xdo = qs("#fx-delay-out"); if (xdo) xdo.textContent = pct(settings.delayLevel);
+    var xt = qs("#fx-delay-time"); if (xt) xt.value = settings.delayTime;
+    var xto = qs("#fx-delay-time-out"); if (xto) xto.textContent = msLabel(settings.delayTime);
+    [1, 2].forEach(function (n) {
+      var w = qs("#lfo" + n + "-wave"); if (w) w.value = settings["lfo" + n + "Wave"];
+      var r = qs("#lfo" + n + "-rate"); if (r) r.value = settings["lfo" + n + "Rate"];
+      var ro = qs("#lfo" + n + "-rate-out"); if (ro) ro.textContent = rateLabel(settings["lfo" + n + "Rate"]);
+      var d = qs("#lfo" + n + "-depth"); if (d) d.value = settings["lfo" + n + "Depth"];
+      var dout = qs("#lfo" + n + "-depth-out"); if (dout) dout.textContent = pct(settings["lfo" + n + "Depth"]);
+    });
+
     var sc = qs("#opt-scale");
     if (sc) { fillScaleOptions(sc); sc.value = settings.scale; }
     var sn = qs("#drone-scale-now");
@@ -153,11 +175,16 @@
     A.setCrushLevel(settings.crushLevel);
     A.setBinauralLevel(settings.binauralLevel);
     A.setBeatRate(settings.beatRate);
-    A.setScaleSetting(settings.scale);
     A.setFilter({ enabled: settings.filterOn, type: settings.filterType, freq: settings.filterFreq, q: settings.filterQ });
+    A.setPlateLevel(settings.plateLevel);
+    A.setDelayLevel(settings.delayLevel);
+    A.setDelayTime(settings.delayTime);
+    A.setLfo(1, { wave: settings.lfo1Wave, rate: settings.lfo1Rate, depth: settings.lfo1Depth });
+    A.setLfo(2, { wave: settings.lfo2Wave, rate: settings.lfo2Rate, depth: settings.lfo2Depth });
   }
   function enableAudio(silent) {
     if (!A.setEnabled(true)) { toast("Questo browser non supporta la Web Audio API.", "err"); return false; }
+    A.setScaleSetting(settings.scale);
     applyAudioSettings();
     A.setVolume(settings.volume);
     if (settings.ambience) A.setAmbience(true);
@@ -179,6 +206,8 @@
   }
   function bindAudio() {
     A.setVolume(settings.volume);
+    A.setScaleSetting(settings.scale);
+    A.setAmbience(!!settings.ambience);
     applyAudioSettings();
     syncAudioUI();
     document.addEventListener("pointerdown", onFirstGesture, true);
@@ -249,6 +278,20 @@
     bindRange("#mix-crush", "#mix-crush-out", "crushLevel", function (v) { A.setCrushLevel(v); });
     bindRange("#mix-binaural", "#mix-binaural-out", "binauralLevel", function (v) { A.setBinauralLevel(v); });
     bindRange("#mix-beat", "#mix-beat-out", "beatRate", function (v) { A.setBeatRate(v); }, function (v) { return String(v).replace(".", ",") + " Hz"; });
+    bindRange("#fx-plate", "#fx-plate-out", "plateLevel", function (v) { A.setPlateLevel(v); });
+    bindRange("#fx-delay", "#fx-delay-out", "delayLevel", function (v) { A.setDelayLevel(v); });
+    bindRange("#fx-delay-time", "#fx-delay-time-out", "delayTime", function (v) { A.setDelayTime(v); }, msLabel);
+
+    [1, 2].forEach(function (n) {
+      var wave = qs("#lfo" + n + "-wave");
+      if (wave) wave.addEventListener("change", function () {
+        settings["lfo" + n + "Wave"] = wave.value === "sh" ? "sh" : "sine";
+        A.setLfo(n, { wave: settings["lfo" + n + "Wave"] });
+        saveSettings(); A.ui("select");
+      });
+      bindRange("#lfo" + n + "-rate", "#lfo" + n + "-rate-out", "lfo" + n + "Rate", function (v) { A.setLfo(n, { rate: v }); }, rateLabel);
+      bindRange("#lfo" + n + "-depth", "#lfo" + n + "-depth-out", "lfo" + n + "Depth", function (v) { A.setLfo(n, { depth: v }); });
+    });
 
     var scale = qs("#opt-scale"); if (scale) {
       fillScaleOptions(scale);
@@ -500,6 +543,14 @@
     settings.filterQ = Math.max(0.3, Math.min(12, Number(settings.filterQ) || 0.7));
     if (typeof settings.filterOn !== "boolean") settings.filterOn = true;
     if (!A.FILTER_TYPES || !A.FILTER_TYPES[settings.filterType]) settings.filterType = "lowpass";
+    settings.plateLevel = clamp01(settings.plateLevel == null ? 0.16 : settings.plateLevel);
+    settings.delayLevel = clamp01(settings.delayLevel == null ? 0.14 : settings.delayLevel);
+    settings.delayTime = Math.max(0.12, Math.min(0.8, Number(settings.delayTime) || 0.36));
+    [1, 2].forEach(function (n) {
+      settings["lfo" + n + "Wave"] = settings["lfo" + n + "Wave"] === "sh" ? "sh" : "sine";
+      settings["lfo" + n + "Rate"] = Math.max(0.05, Math.min(12, Number(settings["lfo" + n + "Rate"]) || (n === 1 ? 0.12 : 0.18)));
+      settings["lfo" + n + "Depth"] = clamp01(settings["lfo" + n + "Depth"] == null ? (n === 1 ? 0.35 : 0.25) : settings["lfo" + n + "Depth"]);
+    });
     var scaleOk = (A.SCALES || []).some(function (s) { return s.id === settings.scale; });
     if (!scaleOk) settings.scale = "random";
     var pr = loadJSON(PROGRESS_KEY, {});

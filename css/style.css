@@ -881,6 +881,28 @@ em { font-style: italic; }
   cursor: pointer;
 }
 .mini-select:focus-visible { outline: 2px solid var(--line-gold-2); outline-offset: 1px; }
+.lfo-card {
+  margin: 0 0 8px;
+  padding: 9px 10px 7px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.022);
+}
+.lfo-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 5px;
+  color: var(--gold);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.lfo-title span { color: var(--muted); letter-spacing: 0.06em; }
+.lfo-card .vol-row { margin: 2px 0 5px; }
+.lfo-card .vol-row:last-child { margin-bottom: 2px; }
+.audio-panel .vol-row-select .mini-select { min-width: 118px; }
 
 /* --------------------------------------------------------------- 5. Toast */
 #toasts {
