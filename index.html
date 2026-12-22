@@ -42,6 +42,9 @@
           <span class="search-label">Cerca</span>
           <kbd class="search-kbd">Ctrl K</kbd>
         </button>
+        <button id="btn-filter" class="icon-btn filter-btn" type="button" aria-label="Filtro audio" aria-expanded="false" aria-controls="filter-panel" title="Filtro audio">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/><circle cx="17" cy="12" r="1.7" fill="currentColor" stroke="none"/></svg>
+        </button>
         <button id="btn-audio" class="icon-btn audio-btn" type="button" aria-pressed="false" aria-label="Audio dell'interfaccia: attiva o disattiva" title="Audio dell'interfaccia: clic per attivare o disattivare">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 12h1.6l1.7-4.5 2.4 9 2.2-11 2.4 13 2-8 1.5 3.5H21"/></svg>
         </button>
@@ -65,11 +68,74 @@
           <output id="vol-out" for="vol">55%</output>
         </label>
         <label class="switch-row" for="opt-amb">
-          <span>Tappeto ambientale</span>
+          <span>Drone di fondo (wavetable)</span>
           <input type="checkbox" id="opt-amb">
         </label>
+
+        <div class="panel-sep"></div>
+        <div class="panel-subhead">Mixer</div>
+        <label class="vol-row" for="mix-drone">
+          <span class="vol-label">Drone</span>
+          <input type="range" id="mix-drone" min="0" max="1" step="0.01" value="0.55">
+          <output id="mix-drone-out" for="mix-drone">55%</output>
+        </label>
+        <label class="vol-row" for="mix-crush">
+          <span class="vol-label">Bit crush</span>
+          <input type="range" id="mix-crush" min="0" max="1" step="0.01" value="0.12">
+          <output id="mix-crush-out" for="mix-crush">12%</output>
+        </label>
+        <label class="vol-row" for="mix-binaural">
+          <span class="vol-label">Battiti binaurali</span>
+          <input type="range" id="mix-binaural" min="0" max="1" step="0.01" value="0.25">
+          <output id="mix-binaural-out" for="mix-binaural">25%</output>
+        </label>
+        <label class="vol-row" for="mix-beat">
+          <span class="vol-label">Battito</span>
+          <input type="range" id="mix-beat" min="1" max="12" step="0.5" value="6">
+          <output id="mix-beat-out" for="mix-beat">6 Hz</output>
+        </label>
+        <p class="panel-note panel-note-tight">I battimenti binaurali si percepiscono solo in cuffia. Volume basso: sono un esperimento, non una terapia.</p>
+
+        <div class="panel-sep"></div>
+        <label class="scale-row" for="opt-scale">
+          <span class="vol-label">Scala del drone</span>
+          <select id="opt-scale" class="mini-select" aria-label="Scala del drone"></select>
+        </label>
+        <p class="panel-hint" id="drone-scale-now">Ora: —</p>
+
         <button type="button" class="btn btn-sm btn-ghost btn-block" id="btn-test">Prova suono</button>
-        <p class="panel-note">Ogni transizione tra sezioni è sonorizzata con un motivo sintetizzato in tempo reale dalla Web Audio API: nessun file audio scaricato. Il primo gesto sulla pagina attiva l'audio; puoi spegnerlo in qualsiasi momento con l'interruttore qui sopra.</p>
+        <p class="panel-note">Il drone di fondo è sintetizzato in tempo reale con tabelle d'onda che evolvono e tre note che circolano sulla scala scelta (random a ogni pagina, oppure forzata). I suoni dell'interfaccia usano sintesi FM con modulazioni forti. Nessun file audio scaricato: il primo gesto sulla pagina attiva l'audio.</p>
+      </div>
+
+      <div id="filter-panel" class="audio-panel filter-panel" hidden role="dialog" aria-label="Filtro audio">
+        <div class="panel-head">
+          <span class="panel-title">Filtro master</span>
+          <span id="filter-state" class="panel-state">Aperto</span>
+        </div>
+        <label class="switch-row" for="opt-filter">
+          <span>Filtro attivo</span>
+          <input type="checkbox" id="opt-filter">
+        </label>
+        <label class="vol-row" for="filter-freq">
+          <span class="vol-label">Taglio</span>
+          <input type="range" id="filter-freq" min="0" max="1" step="0.001" value="1">
+          <output id="filter-freq-out" for="filter-freq">16 kHz</output>
+        </label>
+        <label class="vol-row" for="filter-q">
+          <span class="vol-label">Risonanza</span>
+          <input type="range" id="filter-q" min="0.3" max="12" step="0.1" value="0.7">
+          <output id="filter-q-out" for="filter-q">0.7</output>
+        </label>
+        <label class="vol-row vol-row-select" for="filter-type">
+          <span class="vol-label">Tipo</span>
+          <select id="filter-type" class="mini-select" aria-label="Tipo di filtro">
+            <option value="lowpass">Passa-basso</option>
+            <option value="highpass">Passa-alto</option>
+            <option value="bandpass">Passa-banda</option>
+          </select>
+          <span></span>
+        </label>
+        <p class="panel-note">Il filtro agisce su tutto il suono del sito: drone, transizioni e Laboratorio. Sposta il taglio per scurire o aprire il timbro; la risonanza accentua la frequenza di taglio.</p>
       </div>
     </div>
   </header>

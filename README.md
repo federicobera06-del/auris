@@ -12,7 +12,7 @@ Nessun build step, nessuna dipendenza, nessun account, nessun cookie e nessun tr
 
 - **Da disco (offline):** apri `index.html` in un browser moderno (Chrome, Edge, Firefox). Tutti i contenuti didattici e il Laboratorio funzionano da `file://`; senza rete le Notizie mostrano l'ultima cache disponibile o alcune voci di riferimento verificate.
 - **Da server statico (opzionale):** servi la cartella con qualunque server HTTP (es. `python -m http.server` o l'estensione Live Server di VS Code) e apri `http://localhost:8000`.
-- **Audio:** il motore Web Audio parte al primo gesto dell'utente (un clic o un tasto). Tutto è sintetizzato in tempo reale: nessun file audio esterno.
+- **Audio:** il motore Web Audio parte al primo gesto dell'utente (un clic o un tasto): drone di fondo wavetable attivo di default, transizioni in FM, filtro master in alto a destra e mixer nel pannello audio. Tutto è sintetizzato in tempo reale: nessun file audio esterno.
 
 ## Struttura del progetto
 
@@ -38,7 +38,7 @@ auris/
    ├─ views-metodo.js    Metodo scientifico, checklist, punteggi, aggregatore, FAQ
    ├─ news.js            aggregatore (query, filtri, punteggi; usato dal browser e da Node)
    ├─ news-feed.js       snapshot delle notizie generato dal workflow (non modificare a mano)
-   ├─ audio.js           motore Web Audio (sonorizzazione transizioni, tappeto, API per il Laboratorio)
+   ├─ audio.js           motore Web Audio (drone wavetable, sintesi FM, filtro master, mixer, API per il Laboratorio)
    ├─ lab.js             esperimenti del Laboratorio
    ├─ data-history.js    timeline, capitoli, persone
    ├─ data-library.js    libri, articoli, artisti, video, ricerche video, percorso, fonti
@@ -130,9 +130,12 @@ Ogni voce riceve un punteggio 0–100 (fascia: Solido 80–100, Affidabile 65–
 
 `js/audio.js` usa la Web Audio API senza campioni esterni:
 
-- **sonorizzazione delle transizioni**: ogni sezione ha una nota-radice e un breve motivo sintetizzato quando si cambia vista, si apre un elemento o si usa la palette; i suoni sono brevi e a volume contenuto;
+- **drone di fondo wavetable** (attivo di default, disattivabile dal pannello o dal pulsante audio): tre voci con tabelle d'onda (`PeriodicWave`) che sfumano lentamente tra timbri diversi, filtro che respira, deriva di intonazione e **tre note sempre distinte che circolano** tra i gradi della scala;
+- **scale**: a ogni cambio pagina il drone sceglie una nuova scala a caso tra 16 scale (ionica, dorica, frigia, lidia, misolidia, eolia, locria, pentatoniche maggiore/minore, blues, esatonica, minore armonica/melodica, diminuita, hirajoshi, miyako-bushi). Dalle impostazioni si può forzare una singola scala (default: *Random*);
+- **suoni dell'interfaccia in sintesi FM**: carrier + due modulatori con indici alti e rapporti non interi (timbri bellici/metallici con attacco brillante e coda morbida); niente sinusoidi pure;
+- **filtro master** in alto a destra: passa-basso, passa-alto o passa-banda con taglio regolabile (80 Hz–16 kHz) e risonanza, applicato a drone, transizioni e Laboratorio;
+- **mixer** nel pannello audio: livelli separati per drone, bit crush leggero sul drone (quantizzazione a 7 bit) e generatore di battimenti binaurali (due toni puri separati L/R, frequenza del battito regolabile 1–14 Hz); i battimenti si percepiscono solo in cuffia;
 - riverbero sintetico, compressione di sicurezza, limiti di guadagno; le animazioni CSS rispettano `prefers-reduced-motion`;
-- **tappeto sonoro** opzionale (drone) e interruttore audio nella barra superiore;
 - API di basso livello (`voice`, `noise`, `ctx`) usata dagli esperimenti del Laboratorio.
 
 Il Laboratorio offre 9 esperimenti dimostrativi (battimenti e rugosità, scala di Shepard, glissando di Shepard-Risset, mascheramento, localizzazione binaurale, ecc.). Sono dimostrazioni didattiche non calibrate in dB HL: **non sono test clinici** e non diagnosticano nulla.
@@ -146,7 +149,7 @@ Nessun dato personale viene raccolto o inviato. Le richieste alle fonti pubblich
 | Chiave | Contenuto |
 |---|---|
 | `auris.news.cache.v3` | cache delle notizie (voci + stato delle fonti) |
-| `auris.settings.v1` | impostazioni (audio, volume, tappeto sonoro, feed RSS) |
+| `auris.settings.v1` | impostazioni (audio, volume, drone, mixer, scala, filtro, feed RSS) |
 | `auris.progress.v1` | progressi di studio, segnalibri, voci salvate |
 | `auris.checklist.v1` | spunte della checklist del Metodo |
 

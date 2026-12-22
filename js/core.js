@@ -31,7 +31,13 @@
 
   /* ------------------------------------------------------------ storage */
   var SETTINGS_KEY = "auris.settings.v1", PROGRESS_KEY = "auris.progress.v1";
-  var settings = { audio: true, volume: 0.55, ambience: false, rss: true, proxy: (N.config && N.config.DEFAULT_PROXY) || "" };
+  var AUDIO_VERSION = 2;
+  var settings = {
+    audio: true, volume: 0.55, ambience: true, audioVersion: AUDIO_VERSION,
+    droneLevel: 0.55, crushLevel: 0.12, binauralLevel: 0.25, beatRate: 6, scale: "random",
+    filterOn: true, filterType: "lowpass", filterFreq: 1, filterQ: 0.7,
+    rss: true, proxy: (N.config && N.config.DEFAULT_PROXY) || ""
+  };
   var progress = { chapters: {}, modules: {}, saved: {} };
   function loadJSON(key, fallback) {
     try { var raw = localStorage.getItem(key); if (!raw) return fallback; var o = JSON.parse(raw); return o && typeof o === "object" ? o : fallback; } catch (e) { return fallback; }
@@ -93,17 +99,66 @@
   }
 
   /* --------------------------------------------------- audio di interfaccia */
+  function pct(v) { return Math.round(clamp01(v) * 100) + "%"; }
+  function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
+  function hzLabel(hz) {
+    if (hz >= 1000) return (hz / 1000).toFixed(hz >= 10000 ? 0 : 1).replace(".", ",") + " kHz";
+    return Math.round(hz) + " Hz";
+  }
+  function fillScaleOptions(sel) {
+    if (!sel || sel.options.length) return;
+    (A.SCALES || []).forEach(function (s) {
+      var o = document.createElement("option");
+      o.value = s.id; o.textContent = s.label;
+      sel.appendChild(o);
+    });
+  }
   function syncAudioUI() {
     var on = !!(A.enabled && A.ctx);
     var b = qs("#btn-audio"); if (b) { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
     var l = qs("#audio-label"); if (l) l.textContent = on ? "Audio attivo" : "Audio spento";
     var s = qs("#opt-sound"); if (s) s.checked = !!settings.audio;
     var v = qs("#vol"); if (v) v.value = settings.volume;
-    var vo = qs("#vol-out"); if (vo) vo.textContent = Math.round(settings.volume * 100) + "%";
+    var vo = qs("#vol-out"); if (vo) vo.textContent = pct(settings.volume);
     var am = qs("#opt-amb"); if (am) am.checked = !!settings.ambience;
+
+    var md = qs("#mix-drone"); if (md) md.value = settings.droneLevel;
+    var mdo = qs("#mix-drone-out"); if (mdo) mdo.textContent = pct(settings.droneLevel);
+    var mc = qs("#mix-crush"); if (mc) mc.value = settings.crushLevel;
+    var mco = qs("#mix-crush-out"); if (mco) mco.textContent = pct(settings.crushLevel);
+    var mb = qs("#mix-binaural"); if (mb) mb.value = settings.binauralLevel;
+    var mbo = qs("#mix-binaural-out"); if (mbo) mbo.textContent = pct(settings.binauralLevel);
+    var mr = qs("#mix-beat"); if (mr) mr.value = settings.beatRate;
+    var mro = qs("#mix-beat-out"); if (mro) mro.textContent = String(settings.beatRate).replace(".", ",") + " Hz";
+
+    var sc = qs("#opt-scale");
+    if (sc) { fillScaleOptions(sc); sc.value = settings.scale; }
+    var sn = qs("#drone-scale-now");
+    if (sn) sn.textContent = "Ora: " + (A.currentScaleLabel || (settings.scale === "random" ? "random" : "—"));
+
+    var fo = qs("#opt-filter"); if (fo) fo.checked = !!settings.filterOn;
+    var ff = qs("#filter-freq"); if (ff) ff.value = settings.filterFreq;
+    var ffo = qs("#filter-freq-out"); if (ffo) ffo.textContent = hzLabel(A.filterHz ? A.filterHz(settings.filterFreq) : 16000);
+    var fq = qs("#filter-q"); if (fq) fq.value = settings.filterQ;
+    var fqo = qs("#filter-q-out"); if (fqo) fqo.textContent = String(settings.filterQ).replace(".", ",");
+    var ft = qs("#filter-type"); if (ft) ft.value = settings.filterType;
+    var fs = qs("#filter-state");
+    if (fs) fs.textContent = settings.filterOn ? "Attivo" : "Escluso";
+    var fb = qs("#btn-filter");
+    if (fb) fb.classList.toggle("is-on", !!settings.filterOn);
+  }
+  function applyAudioSettings() {
+    A.setVolume(settings.volume);
+    A.setDroneLevel(settings.droneLevel);
+    A.setCrushLevel(settings.crushLevel);
+    A.setBinauralLevel(settings.binauralLevel);
+    A.setBeatRate(settings.beatRate);
+    A.setScaleSetting(settings.scale);
+    A.setFilter({ enabled: settings.filterOn, type: settings.filterType, freq: settings.filterFreq, q: settings.filterQ });
   }
   function enableAudio(silent) {
     if (!A.setEnabled(true)) { toast("Questo browser non supporta la Web Audio API.", "err"); return false; }
+    applyAudioSettings();
     A.setVolume(settings.volume);
     if (settings.ambience) A.setAmbience(true);
     settings.audio = true; saveSettings(); syncAudioUI();
@@ -118,41 +173,110 @@
   function onFirstGesture(ev) {
     if (!settings.audio) return;
     var t = ev.target;
-    if (t && t.closest && t.closest("#btn-audio, #audio-panel, #btn-audio-cfg")) return;
+    if (t && t.closest && t.closest("#btn-audio, #audio-panel, #btn-audio-cfg, #btn-filter, #filter-panel")) return;
     if (A.enabled && A.ctx) return;
     enableAudio(true);
   }
   function bindAudio() {
     A.setVolume(settings.volume);
+    applyAudioSettings();
     syncAudioUI();
     document.addEventListener("pointerdown", onFirstGesture, true);
     document.addEventListener("keydown", onFirstGesture, true);
     document.addEventListener("auris:audiochange", function () { settings.audio = true; saveSettings(); syncAudioUI(); });
+    document.addEventListener("auris:drone", function () { syncAudioUI(); });
 
     var btn = qs("#btn-audio"); if (btn) btn.addEventListener("click", function () {
       if (A.enabled && A.ctx) { disableAudio(); syncAudioUI(); toast("Audio dell'interfaccia disattivato."); }
-      else { if (enableAudio(false)) toast("Audio attivo: le transizioni sono sonorizzate. Regola il volume dal pannello."); }
+      else { if (enableAudio(false)) toast("Audio attivo: drone, transizioni FM e mixer. Regola tutto dal pannello."); }
     });
     var cfg = qs("#btn-audio-cfg"), panel = qs("#audio-panel");
+    var fbtn = qs("#btn-filter"), fpanel = qs("#filter-panel");
+    function closePanels() {
+      if (panel) panel.hidden = true;
+      if (fpanel) fpanel.hidden = true;
+      if (cfg) cfg.setAttribute("aria-expanded", "false");
+      if (fbtn) fbtn.setAttribute("aria-expanded", "false");
+    }
     if (cfg && panel) {
       cfg.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        var show = panel.hidden; panel.hidden = !show; cfg.setAttribute("aria-expanded", show ? "true" : "false");
+        var show = panel.hidden;
+        closePanels();
+        panel.hidden = !show; cfg.setAttribute("aria-expanded", show ? "true" : "false");
         A.ui(show ? "open" : "close");
       });
-      document.addEventListener("click", function (ev) { if (!panel.hidden && !panel.contains(ev.target) && ev.target !== cfg && !cfg.contains(ev.target)) { panel.hidden = true; cfg.setAttribute("aria-expanded", "false"); } });
     }
+    if (fbtn && fpanel) {
+      fbtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var show = fpanel.hidden;
+        closePanels();
+        fpanel.hidden = !show; fbtn.setAttribute("aria-expanded", show ? "true" : "false");
+        A.ui(show ? "open" : "close");
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      var inPanel = (panel && panel.contains(ev.target)) || (fpanel && fpanel.contains(ev.target));
+      var onBtn = (cfg && (ev.target === cfg || cfg.contains(ev.target))) || (fbtn && (ev.target === fbtn || fbtn.contains(ev.target)));
+      if (!inPanel && !onBtn) closePanels();
+    });
+
     var s = qs("#opt-sound"); if (s) s.addEventListener("change", function () { if (s.checked) enableAudio(false); else disableAudio(); });
     var vol = qs("#vol"); if (vol) vol.addEventListener("input", function () {
-      settings.volume = Math.max(0, Math.min(1, Number(vol.value) || 0)); A.setVolume(settings.volume);
-      var vo = qs("#vol-out"); if (vo) vo.textContent = Math.round(settings.volume * 100) + "%"; saveSettings();
+      settings.volume = clamp01(vol.value); A.setVolume(settings.volume);
+      var vo = qs("#vol-out"); if (vo) vo.textContent = pct(settings.volume); saveSettings();
     });
     var amb = qs("#opt-amb"); if (amb) amb.addEventListener("change", function () {
       settings.ambience = amb.checked; saveSettings();
       if (amb.checked && !(A.enabled && A.ctx)) { settings.ambience = true; enableAudio(false); A.setAmbience(true); }
       else A.setAmbience(amb.checked);
       A.ui("select");
+      syncAudioUI();
     });
+
+    function bindRange(id, outId, key, apply, fmt) {
+      var el = qs(id), out = qs(outId);
+      if (!el) return;
+      el.addEventListener("input", function () {
+        settings[key] = Number(el.value);
+        if (apply) apply(settings[key]);
+        if (out) out.textContent = fmt ? fmt(settings[key]) : pct(settings[key]);
+        saveSettings();
+      });
+    }
+    bindRange("#mix-drone", "#mix-drone-out", "droneLevel", function (v) { A.setDroneLevel(v); });
+    bindRange("#mix-crush", "#mix-crush-out", "crushLevel", function (v) { A.setCrushLevel(v); });
+    bindRange("#mix-binaural", "#mix-binaural-out", "binauralLevel", function (v) { A.setBinauralLevel(v); });
+    bindRange("#mix-beat", "#mix-beat-out", "beatRate", function (v) { A.setBeatRate(v); }, function (v) { return String(v).replace(".", ",") + " Hz"; });
+
+    var scale = qs("#opt-scale"); if (scale) {
+      fillScaleOptions(scale);
+      scale.value = settings.scale;
+      scale.addEventListener("change", function () {
+        settings.scale = scale.value;
+        A.setScaleSetting(settings.scale);
+        saveSettings(); syncAudioUI(); A.ui("select");
+      });
+    }
+
+    var fOn = qs("#opt-filter"); if (fOn) fOn.addEventListener("change", function () {
+      settings.filterOn = fOn.checked; applyAudioSettings(); saveSettings(); syncAudioUI();
+    });
+    var fFreq = qs("#filter-freq"); if (fFreq) fFreq.addEventListener("input", function () {
+      settings.filterFreq = clamp01(fFreq.value); applyAudioSettings();
+      var o = qs("#filter-freq-out"); if (o) o.textContent = hzLabel(A.filterHz(settings.filterFreq));
+      saveSettings();
+    });
+    var fQ = qs("#filter-q"); if (fQ) fQ.addEventListener("input", function () {
+      settings.filterQ = Math.max(0.3, Math.min(12, Number(fQ.value) || 0.7)); applyAudioSettings();
+      var o = qs("#filter-q-out"); if (o) o.textContent = String(settings.filterQ).replace(".", ",");
+      saveSettings();
+    });
+    var fType = qs("#filter-type"); if (fType) fType.addEventListener("change", function () {
+      settings.filterType = fType.value; applyAudioSettings(); saveSettings(); syncAudioUI();
+    });
+
     var test = qs("#btn-test"); if (test) test.addEventListener("click", function () {
       if (!(A.enabled && A.ctx)) enableAudio(true);
       A.test();
@@ -212,6 +336,7 @@
       host.innerHTML = '<section class="view"><div class="empty-state"><h2>Qualcosa è andato storto</h2><p>Ricarica la pagina o torna all\'atlante.</p><a class="btn btn-gold" href="#/home">Torna all\'atlante</a></div></section>';
     }
     qs("#app").classList.remove("menu-open");
+    if (A.setScene) A.setScene(p.route);
     if (prev && prev !== p.route && A.enabled) A.ui("nav", { from: prev, to: p.route });
     window.scrollTo(0, 0);
   }
@@ -319,6 +444,7 @@
         var p2 = qs("#palette"); if (p2 && !p2.hidden) { closePalette(); return; }
         var m = qs("#modal"); if (m && !m.hidden) { closeModal(); return; }
         var ap = qs("#audio-panel"); if (ap && !ap.hidden) { ap.hidden = true; return; }
+        var fp = qs("#filter-panel"); if (fp && !fp.hidden) { fp.hidden = true; return; }
         return;
       }
       if (typing) return;
@@ -355,9 +481,27 @@
 
   /* --------------------------------------------------------------- start */
   function start() {
-    assign(settings, loadJSON(SETTINGS_KEY, {}));
+    var saved = loadJSON(SETTINGS_KEY, {});
+    /* migrazione audio v2: drone di fondo e mixer attivi di default */
+    var migrated = saved.audioVersion !== AUDIO_VERSION;
+    assign(settings, saved);
+    if (migrated) {
+      settings.audioVersion = AUDIO_VERSION;
+      settings.ambience = true;
+      saveSettings();
+    }
     if (typeof settings.volume !== "number") settings.volume = 0.55;
-    settings.volume = Math.max(0, Math.min(1, settings.volume));
+    settings.volume = clamp01(settings.volume);
+    settings.droneLevel = clamp01(settings.droneLevel == null ? 0.55 : settings.droneLevel);
+    settings.crushLevel = clamp01(settings.crushLevel == null ? 0.12 : settings.crushLevel);
+    settings.binauralLevel = clamp01(settings.binauralLevel == null ? 0.25 : settings.binauralLevel);
+    settings.beatRate = Math.max(1, Math.min(14, Number(settings.beatRate) || 6));
+    settings.filterFreq = clamp01(settings.filterFreq == null ? 1 : settings.filterFreq);
+    settings.filterQ = Math.max(0.3, Math.min(12, Number(settings.filterQ) || 0.7));
+    if (typeof settings.filterOn !== "boolean") settings.filterOn = true;
+    if (!A.FILTER_TYPES || !A.FILTER_TYPES[settings.filterType]) settings.filterType = "lowpass";
+    var scaleOk = (A.SCALES || []).some(function (s) { return s.id === settings.scale; });
+    if (!scaleOk) settings.scale = "random";
     var pr = loadJSON(PROGRESS_KEY, {});
     if (pr && typeof pr === "object") { progress.chapters = pr.chapters || {}; progress.modules = pr.modules || {}; progress.saved = pr.saved || {}; }
     renderChrome(); bindAudio(); bindPalette(); bindGlobalKeys();

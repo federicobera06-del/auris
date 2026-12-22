@@ -774,13 +774,20 @@ em { font-style: italic; }
   right: var(--pad);
   z-index: 120;
   width: 330px;
+  max-height: calc(100vh - 146px);
+  overflow-y: auto;
   padding: 18px;
   border: 1px solid var(--line-gold);
   border-radius: 16px;
   background: linear-gradient(180deg, #131924, #0d1119);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   animation: panelIn 0.18s var(--ease);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(211, 171, 99, 0.35) transparent;
 }
+.filter-panel { width: 300px; }
+.filter-btn.is-on { color: var(--gold); border-color: rgba(211, 171, 99, 0.32); }
+#btn-filter[aria-expanded="true"] { color: var(--gold-bright); border-color: var(--line-gold); background: rgba(211, 171, 99, 0.1); }
 @keyframes panelIn {
   from { opacity: 0; transform: translateY(-6px) scale(0.985); }
   to { opacity: 1; transform: none; }
@@ -842,6 +849,38 @@ em { font-style: italic; }
 .switch-row input[type="checkbox"]:checked::after { transform: translateX(16px); background: var(--gold-bright); }
 .audio-panel .btn-block { margin-top: 8px; }
 .panel-note { margin: 12px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+.panel-note-tight { margin-top: 4px; }
+.panel-sep { height: 1px; margin: 14px 0 10px; background: linear-gradient(90deg, transparent, rgba(211, 171, 99, 0.28), transparent); }
+.panel-subhead {
+  margin: 0 0 6px;
+  color: var(--gold);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.panel-hint { margin: 4px 0 0; color: var(--gold); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.03em; }
+.audio-panel .vol-row-select { display: grid; grid-template-columns: auto 1fr auto; align-items: center; }
+.audio-panel .scale-row { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 2px 0 0; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.audio-panel .scale-row .vol-label { color: var(--text-2); }
+.mini-select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 26px 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-2);
+  font-size: 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--gold) 50%), linear-gradient(135deg, var(--gold) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+.mini-select:focus-visible { outline: 2px solid var(--line-gold-2); outline-offset: 1px; }
 
 /* --------------------------------------------------------------- 5. Toast */
 #toasts {

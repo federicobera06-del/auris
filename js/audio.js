@@ -1,8 +1,11 @@
 /* AURIS — audio.js
  * Motore audio Web Audio API:
- *  - sonorizzazione discreta delle transizioni dell'interfaccia (tema musicale per sezione)
- *  - riverbero sintetico, compressione di sicurezza, limiti di guadagno
- *  - tappeto sonoro opzionale
+ *  - sfondo: drone wavetable evolutivo a 3 voci che circolano su una scala
+ *    (cambia a ogni pagina; random di default, forzabile dalle impostazioni)
+ *  - sonorizzazione delle transizioni con sintesi FM a modulazione forte
+ *  - catena master: filtro (passa-basso/alto/banda) → compressore → uscita
+ *  - mixer: drone, bit crush leggero sul drone, generatore di battimenti binaurali
+ *  - riverbero sintetico e limiti di guadagno
  *  - API di basso livello usata dal Laboratorio (voice, noise, ctx)
  * Nessun campione esterno: tutto è sintetizzato, funziona offline.
  */
@@ -11,17 +14,52 @@ window.AurisAudio = (function () {
 
   var A = {
     ctx: null, master: null, comp: null, wetIn: null, wetGain: null, dry: null,
-    enabled: false, volume: 0.55, ambience: false, ready: false,
-    _noiseBuf: null, _lastHover: 0, _amb: null, _current: "home", _lastUi: 0
+    filterNode: null, droneDry: null, crushIn: null, crushGain: null, binGain: null,
+    enabled: false, volume: 0.55, ambience: true, ready: false,
+    droneLevel: 0.55, crushLevel: 0.12, binauralLevel: 0.25, beatRate: 6,
+    scaleSetting: "random", currentScale: null, currentScaleLabel: "",
+    filterCfg: { enabled: true, type: "lowpass", freq: 1, q: 0.7 },
+    _noiseBuf: null, _lastHover: 0, _amb: null, _bin: null,
+    _current: "home", _sceneRoute: "home", _lastUi: 0
   };
 
   var ROOTS = { home: 50, news: 57, storia: 55, artisti: 52, biblioteca: 53, laboratorio: 60, glossario: 62, metodo: 58 };
   var MASTER_MAX = 0.85;
+  var BIN_BASE = 180;            // Hz del generatore di battimenti binaurali
+  var CRUSH_BITS = 7;            // bit crush leggero
+
+  /* ------------------------------------------------------------- scale */
+  var SCALES = [
+    { id: "random", label: "Random (cambia a ogni pagina)", steps: null },
+    { id: "ionica", label: "Ionica (maggiore)", steps: [0, 2, 4, 5, 7, 9, 11] },
+    { id: "dorica", label: "Dorica", steps: [0, 2, 3, 5, 7, 9, 10] },
+    { id: "frigia", label: "Frigia", steps: [0, 1, 3, 5, 7, 8, 10] },
+    { id: "lidia", label: "Lidia", steps: [0, 2, 4, 6, 7, 9, 11] },
+    { id: "misolidia", label: "Misolidia", steps: [0, 2, 4, 5, 7, 9, 10] },
+    { id: "eolia", label: "Eolia (minore naturale)", steps: [0, 2, 3, 5, 7, 8, 10] },
+    { id: "locria", label: "Locria", steps: [0, 1, 3, 5, 6, 8, 10] },
+    { id: "pentamaggiore", label: "Pentatonica maggiore", steps: [0, 2, 4, 7, 9] },
+    { id: "pentaminore", label: "Pentatonica minore", steps: [0, 3, 5, 7, 10] },
+    { id: "blues", label: "Blues (esatonica minore)", steps: [0, 3, 5, 6, 7, 10] },
+    { id: "esatonica", label: "Esatonica (toni interi)", steps: [0, 2, 4, 6, 8, 10] },
+    { id: "armonica", label: "Minore armonica", steps: [0, 2, 3, 5, 7, 8, 11] },
+    { id: "melodica", label: "Minore melodica", steps: [0, 2, 3, 5, 7, 9, 11] },
+    { id: "diminuita", label: "Diminuita (semitoni-toni)", steps: [0, 2, 3, 5, 6, 8, 9, 11] },
+    { id: "hirajoshi", label: "Hirajoshi (giapponese)", steps: [0, 2, 3, 7, 8] },
+    { id: "miyakobushi", label: "Miyako-bushi (in)", steps: [0, 1, 5, 7, 8] }
+  ];
+  var SCALE_BY_ID = {};
+  SCALES.forEach(function (s) { SCALE_BY_ID[s.id] = s; });
+  var TONAL_SCALE_IDS = SCALES.filter(function (s) { return s.steps; }).map(function (s) { return s.id; });
+
+  var FILTER_TYPES = { lowpass: "Passa-basso", highpass: "Passa-alto", bandpass: "Passa-banda" };
 
   function midi(m) { return 440 * Math.pow(2, (m - 69) / 12); }
-  function rootOf(route) { return midi(ROOTS[route] != null ? ROOTS[route] : 50); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function now() { return A.ctx ? A.ctx.currentTime : 0; }
+  function rootMidiOf(route) { return ROOTS[route] != null ? ROOTS[route] : 50; }
+  function rootOf(route) { return midi(rootMidiOf(route)); }
+  function filterHz(norm) { return 80 * Math.pow(200, clamp(Number(norm) || 0, 0, 1)); }
 
   /* ------------------------------------------------------------- init */
   A.init = function () {
@@ -36,9 +74,14 @@ window.AurisAudio = (function () {
     A.comp.attack.value = 0.004; A.comp.release.value = 0.25;
     A.comp.connect(c.destination);
 
+    // filtro master: tutto il suono del sito passa di qui
+    A.filterNode = c.createBiquadFilter();
+    A.filterNode.type = "lowpass"; A.filterNode.frequency.value = 16000; A.filterNode.Q.value = 0.7;
+    A.filterNode.connect(A.comp);
+
     A.master = c.createGain();
     A.master.gain.value = 0.0001;
-    A.master.connect(A.comp);
+    A.master.connect(A.filterNode);
 
     A.dry = c.createGain(); A.dry.gain.value = 0.92; A.dry.connect(A.master);
 
@@ -49,7 +92,27 @@ window.AurisAudio = (function () {
     A.wetGain = c.createGain(); A.wetGain.gain.value = 0.26;
     A.wetIn.connect(conv); conv.connect(A.wetGain); A.wetGain.connect(A.master);
 
+    // canale del drone: uscita diretta + copia passata nel bit crush
+    A.droneDry = c.createGain(); A.droneDry.gain.value = 0.0001; A.droneDry.connect(A.master);
+    A.crushIn = c.createWaveShaper();
+    A.crushIn.curve = crushCurve(CRUSH_BITS);
+    A.crushIn.oversample = "2x";
+    A.crushGain = c.createGain(); A.crushGain.gain.value = 0.0001;
+    A.crushIn.connect(A.crushGain); A.crushGain.connect(A.master);
+
+    // generatore di battimenti binaurali: due toni puri separati L/R
+    A.binGain = c.createGain(); A.binGain.gain.value = 0.0001; A.binGain.connect(A.master);
+    var bL = c.createOscillator(); bL.type = "sine"; bL.frequency.value = BIN_BASE;
+    var bR = c.createOscillator(); bR.type = "sine"; bR.frequency.value = BIN_BASE + A.beatRate;
+    var pL = panNode(-1), pR = panNode(1);
+    bL.connect(pL); pL.connect(A.binGain);
+    bR.connect(pR); pR.connect(A.binGain);
+    bL.start(); bR.start();
+    A._bin = { L: bL, R: bR };
+
     A.ready = true;
+    applyMix();
+    applyFilter();
     return c;
   };
 
@@ -73,6 +136,15 @@ window.AurisAudio = (function () {
       });
     }
     return buf;
+  }
+
+  function crushCurve(bits) {
+    var n = 4096, curve = new Float32Array(n), levels = Math.pow(2, bits - 1);
+    for (var i = 0; i < n; i++) {
+      var x = (i / (n - 1)) * 2 - 1;
+      curve[i] = Math.round(x * levels) / levels;
+    }
+    return curve;
   }
 
   function noiseBuffer() {
@@ -123,63 +195,266 @@ window.AurisAudio = (function () {
     if (A.ambience && A.enabled) A._startAmb(); else A._stopAmb();
   };
 
+  /* ------------------------------------------------------------ mixer */
+  function rampParam(node, value, time) {
+    if (!node) return;
+    try {
+      var t = time || now();
+      node.gain.cancelScheduledValues(t);
+      node.gain.setTargetAtTime(Math.max(0.0001, value), t, 0.06);
+    } catch (e) {}
+  }
+
+  function applyMix() {
+    if (!A.ready) return;
+    rampParam(A.droneDry, A.droneLevel * 0.8);
+    rampParam(A.crushGain, A.crushLevel * 0.85);
+    rampParam(A.binGain, A.binauralLevel * 0.13);
+    if (A._bin) {
+      try {
+        var t = now();
+        A._bin.L.frequency.setTargetAtTime(BIN_BASE, t, 0.08);
+        A._bin.R.frequency.setTargetAtTime(BIN_BASE + A.beatRate, t, 0.08);
+      } catch (e) {}
+    }
+  }
+
+  A.setDroneLevel = function (v) { A.droneLevel = clamp(Number(v) || 0, 0, 1); applyMix(); };
+  A.setCrushLevel = function (v) { A.crushLevel = clamp(Number(v) || 0, 0, 1); applyMix(); };
+  A.setBinauralLevel = function (v) { A.binauralLevel = clamp(Number(v) || 0, 0, 1); applyMix(); };
+  A.setBeatRate = function (v) { A.beatRate = clamp(Number(v) || 0, 1, 14); applyMix(); };
+
+  /* ------------------------------------------------------------ filtro */
+  function applyFilter() {
+    if (!A.ready) return;
+    var t = now(), cfg = A.filterCfg;
+    try {
+      A.filterNode.type = cfg.enabled ? cfg.type : "allpass";
+      A.filterNode.frequency.setTargetAtTime(cfg.enabled ? filterHz(cfg.freq) : 16000, t, 0.03);
+      A.filterNode.Q.setTargetAtTime(cfg.q, t, 0.03);
+    } catch (e) {}
+  }
+
+  A.setFilter = function (f) {
+    if (f) {
+      if (f.enabled != null) A.filterCfg.enabled = !!f.enabled;
+      if (f.type && FILTER_TYPES[f.type]) A.filterCfg.type = f.type;
+      if (f.freq != null) A.filterCfg.freq = clamp(Number(f.freq) || 0, 0, 1);
+      if (f.q != null) A.filterCfg.q = clamp(Number(f.q) || 0.7, 0.3, 12);
+    }
+    applyFilter();
+  };
+
+  /* ---------------------------------------------------- drone wavetable */
+  /* Ogni voce del drone è un oscillatore a tabella d'onda (PeriodicWave) che
+     sfuma lentamente tra due timbri (tilt armonico diverso) e circola tra
+     gradi della scala scelta; le tre voci mantengono note sempre distinte. */
+  function makeWave(c, tilt, evenAmt) {
+    var N = 32, real = new Float32Array(N), imag = new Float32Array(N);
+    for (var n = 1; n < N; n++) {
+      var amp = Math.pow(n, -tilt) * (n > 1 && n % 2 === 0 ? evenAmt : 1);
+      var ph = Math.random() * Math.PI * 2;
+      real[n] = amp * Math.sin(ph);
+      imag[n] = amp * Math.cos(ph);
+    }
+    try { return c.createPeriodicWave(real, imag, { disableNormalization: false }); }
+    catch (e) { return c.createPeriodicWave(real, imag); }
+  }
+
+  function emitDrone() {
+    try {
+      document.dispatchEvent(new CustomEvent("auris:drone", {
+        detail: { scale: A.currentScale, label: A.currentScaleLabel, route: A._sceneRoute }
+      }));
+    } catch (e) {}
+  }
+
+  function chooseScale() {
+    var amb = A._amb;
+    if (!amb) return;
+    var want = A.scaleSetting;
+    if (!SCALE_BY_ID[want] || !SCALE_BY_ID[want].steps) {
+      var pool = TONAL_SCALE_IDS.filter(function (id) { return id !== amb.scaleId; });
+      want = pool[Math.floor(Math.random() * pool.length)];
+    }
+    amb.scaleId = want;
+    amb.steps = SCALE_BY_ID[want].steps;
+    A.currentScale = want;
+    A.currentScaleLabel = SCALE_BY_ID[want].label;
+    emitDrone();
+  }
+
+  function droneFreq(amb, deg, mul) {
+    var s = amb.steps, len = s.length;
+    var oct = Math.floor(deg / len);
+    return midi(amb.rootMidi + oct * 12 + s[((deg % len) + len) % len]) * mul;
+  }
+
+  function setVoiceFreq(v, f, glide) {
+    var t = now(), g = glide == null ? 1.8 : glide;
+    [v.oa, v.ob].forEach(function (o) {
+      try {
+        o.frequency.cancelScheduledValues(t);
+        if (g <= 0.05) { o.frequency.setValueAtTime(f, t); }
+        else {
+          o.frequency.setValueAtTime(Math.max(20, o.frequency.value || f), t);
+          o.frequency.exponentialRampToValueAtTime(Math.max(20, f), t + g);
+        }
+      } catch (e) {}
+    });
+    v.freq = f;
+  }
+
+  function initialDegrees(len) {
+    if (len <= 1) return [0, 0, 0];
+    var d0 = 0;
+    var d1 = clamp(Math.round((len - 1) * 0.4), 1, len - 1);
+    var d2 = clamp(Math.round((len - 1) * 0.72), 1, len - 1);
+    if (d2 === d1) d2 = d1 === len - 1 ? Math.max(1, d1 - 1) : d1 + 1;
+    if (d2 === d0) d2 = len - 1;
+    if (d1 === d0) d1 = len > 1 ? 1 : 0;
+    return [d0, d1, d2];
+  }
+
+  function retuneVoices(glide) {
+    var amb = A._amb;
+    if (!amb) return;
+    amb.rootMidi = rootMidiOf(A._sceneRoute);
+    chooseScale();
+    amb.degree = initialDegrees(amb.steps.length);
+    amb.rot = 0;
+    for (var i = 0; i < amb.voices.length; i++) {
+      var v = amb.voices[i];
+      setVoiceFreq(v, droneFreq(amb, amb.degree[i], v.mul), glide);
+    }
+  }
+
+  function rotateDrone() {
+    var amb = A._amb;
+    if (!amb) return;
+    var len = amb.steps.length;
+    if (len < 2) return;
+    var i = amb.rot % amb.voices.length;
+    amb.rot++;
+    var used = [];
+    amb.voices.forEach(function (_, k) { if (k !== i) used.push(amb.degree[k]); });
+    var cand = [];
+    for (var d = 0; d < len; d++) {
+      if (used.indexOf(d) < 0 && d !== amb.degree[i]) cand.push(d);
+    }
+    if (!cand.length) {
+      for (var d2 = 0; d2 < len; d2++) if (d2 !== amb.degree[i]) cand.push(d2);
+    }
+    if (!cand.length) return;
+    var nd = cand[Math.floor(Math.random() * cand.length)];
+    amb.degree[i] = nd;
+    var v = amb.voices[i];
+    setVoiceFreq(v, droneFreq(amb, nd, v.mul), 1.7 + Math.random() * 1.3);
+    var pan = (Math.random() * 1.1 - 0.55);
+    try { if (v.pan && v.pan.pan) v.pan.pan.setTargetAtTime(pan, now(), 1.6); } catch (e) {}
+  }
+
+  function scheduleDrone() {
+    if (!A._amb) return;
+    A._amb.timer = setTimeout(function () {
+      if (!A._amb) return;
+      rotateDrone();
+      scheduleDrone();
+    }, 3400 + Math.random() * 3200);
+  }
+
   A._startAmb = function () {
     if (A._amb || !A.ctx) return;
     var c = A.ctx, t = now();
     var out = c.createGain(); out.gain.value = 0.0001;
-    out.connect(A.master);
-    out.gain.exponentialRampToValueAtTime(0.035, t + 3.0);
+    out.connect(A.droneDry);
+    out.connect(A.crushIn);
+    out.gain.exponentialRampToValueAtTime(1, t + 3.2);
 
-    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 320; lp.Q.value = 0.4;
+    var lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1150; lp.Q.value = 0.8;
     lp.connect(out);
 
-    var freqs = [midi(38), midi(45), midi(50), midi(57)]; // D2, A2, D3, A3
-    var oscs = [];
-    freqs.forEach(function (f, i) {
-      var o = c.createOscillator();
-      o.type = i < 2 ? "sine" : "triangle";
-      o.frequency.value = f * (1 + (i % 2 ? 0.0015 : -0.0012));
-      var g = c.createGain(); g.gain.value = i < 2 ? 0.5 : 0.16;
-      o.connect(g); g.connect(lp);
-      // lento respiro
-      var lfo = c.createOscillator(); lfo.frequency.value = 0.035 + i * 0.017;
-      var lg = c.createGain(); lg.gain.value = i < 2 ? 0.22 : 0.08;
-      lfo.connect(lg); lg.connect(g.gain);
-      o.start(); lfo.start();
-      oscs.push(o, lfo);
-    });
+    var nodes = [];
+    // filtro che respira lentamente
+    var flfo = c.createOscillator(); flfo.frequency.value = 0.017;
+    var flg = c.createGain(); flg.gain.value = 640;
+    flfo.connect(flg); flg.connect(lp.frequency); flfo.start(); nodes.push(flfo);
 
-    // soffio lento
-    var ns = c.createBufferSource(); ns.buffer = noiseBuffer(); ns.loop = true;
-    var nf = c.createBiquadFilter(); nf.type = "bandpass"; nf.frequency.value = 420; nf.Q.value = 0.7;
-    var ng = c.createGain(); ng.gain.value = 0.05;
-    var nlfo = c.createOscillator(); nlfo.frequency.value = 0.028;
-    var nlg = c.createGain(); nlg.gain.value = 0.035;
-    nlfo.connect(nlg); nlg.connect(ng.gain);
-    ns.connect(nf); nf.connect(ng); ng.connect(out);
-    ns.start(); nlfo.start();
-    oscs.push(ns, nlfo);
+    A._sceneRoute = A._current;
+    var amb = {
+      out: out, lp: lp, voices: [], nodes: nodes, timer: null,
+      rootMidi: rootMidiOf(A._sceneRoute), scaleId: null, steps: null,
+      degree: [0, 0, 0], rot: 0
+    };
+    A._amb = amb;
+    amb.rootMidi = rootMidiOf(A._sceneRoute);
+    chooseScale();
+    amb.degree = initialDegrees(amb.steps.length);
 
-    // filtro che si muove lentamente
-    var flfo = c.createOscillator(); flfo.frequency.value = 0.02;
-    var flg = c.createGain(); flg.gain.value = 110;
-    flfo.connect(flg); flg.connect(lp.frequency); flfo.start(); oscs.push(flfo);
+    var vGain = [0.17, 0.15, 0.13];
+    var vMul = [1, 2, 2];
+    var vPan = [-0.28, 0.3, 0];
+    for (var i = 0; i < 3; i++) {
+      var f0 = droneFreq(amb, amb.degree[i], vMul[i]);
+      var oa = c.createOscillator(); oa.setPeriodicWave(makeWave(c, 1.18 + i * 0.17, 0.55));
+      var ob = c.createOscillator(); ob.setPeriodicWave(makeWave(c, 2.05 + i * 0.14, 0.3));
+      oa.frequency.value = f0; ob.frequency.value = f0 * 1.0015;
 
-    A._amb = { out: out, nodes: oscs };
+      var ga = c.createGain(); ga.gain.value = 0.5;
+      var gb = c.createGain(); gb.gain.value = 0.5;
+      var pan = panNode(vPan[i]);
+      var vg = c.createGain(); vg.gain.value = vGain[i];
+
+      oa.connect(ga); ob.connect(gb); ga.connect(pan); gb.connect(pan); pan.connect(vg); vg.connect(lp);
+
+      // morph lento tra i due timbri (wavetable crossfade)
+      var morph = c.createOscillator(); morph.frequency.value = 0.019 + i * 0.011;
+      var mgA = c.createGain(); mgA.gain.value = 0.5; morph.connect(mgA); mgA.connect(ga.gain);
+      var mgB = c.createGain(); mgB.gain.value = -0.5; morph.connect(mgB); mgB.connect(gb.gain);
+
+      // leggera deriva di intonazione
+      var dl = c.createOscillator(); dl.frequency.value = 0.041 + i * 0.017;
+      var dg = c.createGain(); dg.gain.value = 6; dl.connect(dg); dg.connect(oa.detune); dg.connect(ob.detune);
+
+      oa.start(t); ob.start(t); morph.start(t); dl.start(t);
+      nodes.push(oa, ob, morph, dl);
+      amb.voices.push({ oa: oa, ob: ob, pan: pan, gain: vg, mul: vMul[i], freq: f0 });
+    }
+
+    scheduleDrone();
   };
 
   A._stopAmb = function () {
     if (!A._amb || !A.ctx) { A._amb = null; return; }
     var a = A._amb, t = now();
     A._amb = null;
+    if (a.timer) clearTimeout(a.timer);
     try {
       a.out.gain.cancelScheduledValues(t);
       a.out.gain.setTargetAtTime(0.0001, t, 0.25);
       setTimeout(function () {
-        a.nodes.forEach(function (n) { try { n.stop(); } catch (e) {} });
+        a.nodes.forEach(function (n) { try { n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} });
         try { a.out.disconnect(); } catch (e) {}
       }, 1400);
     } catch (e) {}
+  };
+
+  /* ---------------------------------------------------------- scene/scale */
+  /** Cambia la scena (pagina): il drone cambia radice e, se la scala è
+      random, ne sceglie una nuova. Sicuro anche se l'audio è spento. */
+  A.setScene = function (route) {
+    if (ROOTS[route] == null) route = "home";
+    var changed = route !== A._sceneRoute;
+    A._current = route;
+    A._sceneRoute = route;
+    if (changed && A._amb) retuneVoices(1.7);
+  };
+
+  A.setScaleSetting = function (id) {
+    if (!SCALE_BY_ID[id]) id = "random";
+    var prev = A.scaleSetting;
+    A.scaleSetting = id;
+    if (A._amb && (id !== "random" || prev !== "random")) retuneVoices(1.1);
   };
 
   /* ------------------------------------------------------- primitives */
@@ -192,26 +467,67 @@ window.AurisAudio = (function () {
     return A.ctx.createGain();
   }
 
+  /* ------------------------------------------------------------ FM */
+  var FM_PRESETS = {
+    sine:     { ratio: 2.01,  index: 4.4, ratio2: 3.53, idx2: 1.7 },
+    triangle: { ratio: 3.17,  index: 3.8, ratio2: 1.41, idx2: 1.5 },
+    square:   { ratio: 1.414, index: 6.4, ratio2: 2.76, idx2: 2.6 },
+    saw:      { ratio: 2.76,  index: 5.6, ratio2: 4.07, idx2: 2.2 },
+    bell:     { ratio: 3.53,  index: 5.8, ratio2: 1.99, idx2: 2.1 },
+    metal:    { ratio: 4.73,  index: 7.2, ratio2: 2.37, idx2: 3.0 },
+    wood:     { ratio: 0.5,   index: 5.2, ratio2: 1.41, idx2: 2.6 },
+    bass:     { ratio: 0.5,   index: 6.2, ratio2: 1.5,  idx2: 2.2 }
+  };
+
   /**
-   * Voce sintetica.
-   * opts: freq, glideTo, type, dur, gain, attack, release, pan, space, delay, detune, filter{type,freq,q}
+   * Voce sintetica FM (carrier + due modulatori, indice di modulazione con
+   * inviluppo: attacco brillante e coda più morbida).
+   * opts: freq, glideTo, type (preset), dur, gain, attack, pan, space, delay,
+   *       detune, filter{type,freq,to,q}, ratio, index, ratio2, index2
    */
   A.voice = function (opts) {
     if (!A.enabled || !A.ctx) return null;
     var c = A.ctx, t0 = now() + (opts.delay || 0);
     var dur = Math.max(0.03, opts.dur || 0.4);
     var peak = clamp(opts.gain == null ? 0.1 : opts.gain, 0.0002, 0.3);
-    var attack = Math.min(opts.attack == null ? 0.012 : opts.attack, dur * 0.6);
+    var attack = Math.min(opts.attack == null ? 0.008 : opts.attack, dur * 0.5);
+    var f0 = Math.max(20, opts.freq || 220);
+    var f1 = opts.glideTo ? Math.max(20, opts.glideTo) : 0;
+    var pre = FM_PRESETS[opts.type] || FM_PRESETS.sine;
+    var ratio = opts.ratio || pre.ratio;
+    var index = opts.index == null ? pre.index : opts.index;
+    var ratio2 = opts.ratio2 || pre.ratio2;
+    var index2 = opts.index2 == null ? pre.idx2 : opts.index2;
 
-    var osc = c.createOscillator();
-    osc.type = opts.type || "sine";
-    osc.frequency.setValueAtTime(Math.max(20, opts.freq), t0);
-    if (opts.glideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.glideTo), t0 + dur);
-    if (opts.detune) osc.detune.value = opts.detune;
+    var carrier = c.createOscillator();
+    carrier.type = "sine";
+    carrier.frequency.setValueAtTime(f0, t0);
+    if (f1) carrier.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    if (opts.detune) carrier.detune.value = opts.detune;
+
+    var mods = [];
+    function addMod(r, idx, decay) {
+      if (!(idx > 0) || !(r > 0)) return;
+      var m = c.createOscillator(); m.type = "sine";
+      var mf0 = f0 * r;
+      m.frequency.setValueAtTime(mf0, t0);
+      if (f1) m.frequency.exponentialRampToValueAtTime(f1 * r, t0 + dur);
+      var depth = Math.max(1, idx * mf0);
+      var mg = c.createGain();
+      mg.gain.setValueAtTime(depth, t0);
+      mg.gain.exponentialRampToValueAtTime(Math.max(1, depth * 0.14), t0 + dur * decay);
+      mg.gain.exponentialRampToValueAtTime(0.01, t0 + Math.max(dur, attack + 0.03));
+      m.connect(mg); mg.connect(carrier.frequency);
+      m.start(t0); m.stop(t0 + dur + 0.08);
+      mods.push(m, mg);
+    }
+    addMod(ratio, index, 0.42);
+    addMod(ratio2, index2, 0.6);
 
     var vca = c.createGain();
     vca.gain.setValueAtTime(0.0001, t0);
     vca.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+    vca.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * 0.35), t0 + attack + (dur - attack) * 0.35);
     vca.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
     var tail = vca;
@@ -232,13 +548,16 @@ window.AurisAudio = (function () {
       p.connect(A.dry);
     }
 
-    osc.connect(vca);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.06);
-    osc.onended = function () {
-      try { osc.disconnect(); vca.disconnect(); if (tail !== vca) tail.disconnect(); p.disconnect(); if (opts.space) { } } catch (e) {}
+    carrier.connect(vca);
+    carrier.start(t0);
+    carrier.stop(t0 + dur + 0.08);
+    carrier.onended = function () {
+      try {
+        carrier.disconnect(); mods.forEach(function (n) { n.disconnect(); });
+        vca.disconnect(); if (tail !== vca) tail.disconnect(); p.disconnect();
+      } catch (e) {}
     };
-    return { osc: osc, gain: vca, pan: p };
+    return { osc: carrier, gain: vca, pan: p };
   };
 
   /**
@@ -269,14 +588,22 @@ window.AurisAudio = (function () {
   };
 
   /* ------------------------------------------------------- UI sounds */
+  /* Tutti i motivi dell'interfaccia sono FM con indici di modulazione alti e
+     rapporti non interi: timbri metallici/bellici, mai sinusoidi pure. */
   function motif(root, steps, opts) {
     opts = opts || {};
     steps.forEach(function (st, i) {
       A.voice({
-        freq: root * Math.pow(2, st.semi / 12), type: st.type || opts.type || "sine",
-        dur: st.dur || opts.dur || 0.9, gain: (st.gain || 0.07) * (opts.gain == null ? 1 : opts.gain),
-        attack: 0.012, pan: (st.pan == null ? (i - (steps.length - 1) / 2) * 0.18 : st.pan),
-        space: 0.75, delay: (st.at || 0) + (opts.delay || 0)
+        freq: root * Math.pow(2, st.semi / 12),
+        glideTo: st.glide ? root * Math.pow(2, st.glide / 12) : 0,
+        type: st.type || opts.type || "bell",
+        ratio: st.ratio, index: st.index, ratio2: st.ratio2, index2: st.index2,
+        dur: st.dur || opts.dur || 0.9,
+        gain: (st.gain || 0.07) * (opts.gain == null ? 1 : opts.gain),
+        attack: st.attack == null ? 0.006 : st.attack,
+        pan: (st.pan == null ? (i - (steps.length - 1) / 2) * 0.22 : st.pan),
+        space: st.space == null ? 0.7 : st.space,
+        delay: (st.at || 0) + (opts.delay || 0)
       });
     });
   }
@@ -287,7 +614,7 @@ window.AurisAudio = (function () {
     if (kind === "hover") {
       if (t - A._lastHover < 0.09) return;
       A._lastHover = t;
-      A.voice({ freq: rootOf(A._current) * 4, dur: 0.05, gain: 0.012, type: "sine", pan: 0.15 });
+      A.voice({ freq: rootOf(A._current) * 4, dur: 0.06, gain: 0.012, type: "bell", ratio: 3.01, index: 2.6, index2: 0, pan: 0.15 });
       return;
     }
     data = data || {};
@@ -295,59 +622,91 @@ window.AurisAudio = (function () {
     switch (kind) {
       case "nav":
         A._current = data.to || A._current;
-        motif(to, [{ semi: 12, gain: 0.075, dur: 1.1 }, { semi: 19, gain: 0.055, at: 0.075, dur: 1.0 }]);
-        A.noise({ dur: 0.34, gain: 0.028, type: "bandpass", freq: 520, to: 1900, q: 0.6, attack: 0.09, space: 0.5, pan: -0.2 });
+        A.setScene(A._current);
+        motif(to, [
+          { semi: 12, gain: 0.07, dur: 1.2, ratio: 3.53, index: 6.8, type: "bell", pan: -0.18 },
+          { semi: 19, gain: 0.05, at: 0.075, dur: 1.05, ratio: 1.414, index: 8.2, type: "metal", pan: 0.22 },
+          { semi: 24, gain: 0.032, at: 0.16, dur: 0.9, ratio: 2.76, index: 5.6, type: "metal", pan: 0.38 }
+        ]);
+        A.voice({ freq: to * 2.4, glideTo: to * 0.6, dur: 0.26, gain: 0.04, ratio: 1.5, index: 11, idx2: 4, ratio2: 3.1, type: "metal", space: 0.6, pan: 0.1 });
+        A.noise({ dur: 0.3, gain: 0.022, type: "bandpass", freq: 620, to: 2300, q: 0.7, attack: 0.08, space: 0.5, pan: -0.2 });
         break;
       case "back":
         A._current = data.to || A._current;
-        A.voice({ freq: from, glideTo: to, dur: 0.3, gain: 0.05, type: "sine", space: 0.6 });
-        motif(to, [{ semi: 12, gain: 0.05, dur: 0.8 }]);
+        A.setScene(A._current);
+        A.voice({ freq: from * 2, glideTo: to, dur: 0.34, gain: 0.055, ratio: 1.41, index: 9.5, idx2: 3.4, ratio2: 3.17, type: "metal", space: 0.6 });
+        motif(to, [{ semi: 12, gain: 0.05, dur: 0.8, ratio: 2.37, index: 6.4, type: "bell", at: 0.05 }]);
         break;
       case "click":
-        A.voice({ freq: 1760, dur: 0.045, gain: 0.03, type: "sine", pan: 0.1 });
+        A.voice({ freq: 1174, glideTo: 880, dur: 0.055, gain: 0.032, ratio: 3.53, index: 8.5, idx2: 2.8, ratio2: 5.2, type: "metal", pan: 0.1 });
         break;
       case "open":
-        motif(to, [{ semi: 12, gain: 0.055, dur: 0.45 }, { semi: 19, gain: 0.045, at: 0.06, dur: 0.55 }]);
+        motif(to, [
+          { semi: 12, gain: 0.052, dur: 0.45, ratio: 1.414, index: 7.4, type: "metal", pan: -0.1 },
+          { semi: 19, gain: 0.042, at: 0.055, dur: 0.55, ratio: 3.17, index: 8.6, type: "bell", pan: 0.15 }
+        ]);
         break;
       case "close":
-        motif(to, [{ semi: 19, gain: 0.045, dur: 0.35 }, { semi: 12, gain: 0.05, at: 0.055, dur: 0.5 }]);
+        motif(to, [
+          { semi: 24, gain: 0.04, dur: 0.32, ratio: 2.37, index: 8.0, type: "metal", pan: 0.12 },
+          { semi: 12, gain: 0.046, at: 0.05, dur: 0.5, ratio: 1.414, index: 6.6, type: "bell", pan: -0.1 }
+        ]);
         break;
       case "select":
-        motif(to, [{ semi: 12, gain: 0.05, dur: 0.2 }, { semi: 16, gain: 0.045, at: 0.045, dur: 0.35 }]);
+        motif(to, [
+          { semi: 12, gain: 0.05, dur: 0.18, ratio: 4.73, index: 7.8, type: "metal", pan: -0.08 },
+          { semi: 17, gain: 0.042, at: 0.045, dur: 0.34, ratio: 2.76, index: 9.0, type: "metal", pan: 0.12 }
+        ]);
         break;
       case "success":
-        motif(to, [{ semi: 12, gain: 0.06, dur: 0.5 }, { semi: 16, gain: 0.055, at: 0.09, dur: 0.5 }, { semi: 19, gain: 0.05, at: 0.18, dur: 0.8 }]);
+        motif(to, [
+          { semi: 12, gain: 0.055, dur: 0.45, ratio: 3.53, index: 7.2, type: "bell", pan: -0.15 },
+          { semi: 16, gain: 0.05, at: 0.085, dur: 0.5, ratio: 1.414, index: 8.8, type: "metal", pan: 0.05 },
+          { semi: 19, gain: 0.045, at: 0.17, dur: 0.85, ratio: 2.37, index: 7.6, type: "bell", pan: 0.2 },
+          { semi: 24, gain: 0.03, at: 0.25, dur: 1.0, ratio: 4.73, index: 6.0, type: "metal", pan: 0.3 }
+        ]);
         break;
       case "error":
-        A.voice({ freq: to * 1.5, dur: 0.16, gain: 0.05, type: "triangle" });
-        A.voice({ freq: to * 1.5 * Math.pow(2, 1 / 12), dur: 0.22, gain: 0.05, type: "triangle", delay: 0.02 });
+        A.voice({ freq: to * 1.5, glideTo: to * 1.2, dur: 0.17, gain: 0.05, ratio: 0.5, index: 9.5, idx2: 3.2, ratio2: 1.41, type: "wood" });
+        A.voice({ freq: to * 1.5 * Math.pow(2, 1 / 12), glideTo: to * 1.05, dur: 0.24, gain: 0.05, ratio: 0.5, index: 11, idx2: 4, ratio2: 2.76, type: "wood", delay: 0.025 });
         break;
       case "toggleOn":
-        motif(to, [{ semi: 0, gain: 0.05, dur: 0.22 }, { semi: 7, gain: 0.05, at: 0.07, dur: 0.22 }, { semi: 12, gain: 0.055, at: 0.14, dur: 0.5 }]);
+        motif(to, [
+          { semi: 0, gain: 0.05, dur: 0.24, ratio: 2.76, index: 6.8, type: "metal", pan: -0.12 },
+          { semi: 7, gain: 0.05, at: 0.065, dur: 0.24, ratio: 1.99, index: 8.0, type: "bell", pan: 0 },
+          { semi: 12, gain: 0.055, at: 0.13, dur: 0.55, ratio: 3.53, index: 7.4, type: "bell", pan: 0.15 }
+        ]);
         break;
       case "toggleOff":
-        motif(from, [{ semi: 12, gain: 0.045, dur: 0.22 }, { semi: 7, gain: 0.045, at: 0.07, dur: 0.22 }, { semi: 0, gain: 0.05, at: 0.14, dur: 0.45 }]);
+        motif(from, [
+          { semi: 12, gain: 0.045, dur: 0.24, ratio: 3.17, index: 7.6, type: "metal", pan: 0.15 },
+          { semi: 7, gain: 0.045, at: 0.065, dur: 0.24, ratio: 1.41, index: 8.0, type: "bell", pan: 0 },
+          { semi: 0, gain: 0.05, at: 0.13, dur: 0.5, ratio: 0.5, index: 7.0, type: "wood", pan: -0.12 }
+        ]);
         break;
       case "book":
-        // fruscio di pagina + tonfo sordo del volume
-        A.noise({ dur: 0.42, gain: 0.055, type: "bandpass", freq: 700, to: 2400, q: 0.7, attack: 0.12, space: 0.35, pan: 0.25 });
-        A.voice({ freq: 86, glideTo: 58, dur: 0.22, gain: 0.07, type: "sine", delay: 0.28, pan: 0, space: 0.2 });
-        motif(to, [{ semi: 0, gain: 0.035, dur: 1.2, at: 0.3 }]);
+        // fruscio di pagina + tonfo sordo FM + campanella modulata
+        A.noise({ dur: 0.42, gain: 0.05, type: "bandpass", freq: 700, to: 2400, q: 0.7, attack: 0.12, space: 0.35, pan: 0.25 });
+        A.voice({ freq: 98, glideTo: 56, dur: 0.24, gain: 0.075, ratio: 0.5, index: 8.5, idx2: 2.6, ratio2: 1.41, type: "wood", delay: 0.27, pan: 0, space: 0.2 });
+        motif(to, [{ semi: 0, gain: 0.03, dur: 1.2, at: 0.3, ratio: 3.17, index: 5.8, type: "bell" }]);
         break;
       case "bookBack":
-        A.noise({ dur: 0.38, gain: 0.05, type: "bandpass", freq: 2200, to: 600, q: 0.7, attack: 0.1, space: 0.3, pan: -0.25 });
-        A.voice({ freq: 78, glideTo: 60, dur: 0.2, gain: 0.06, type: "sine", delay: 0.24 });
+        A.noise({ dur: 0.38, gain: 0.045, type: "bandpass", freq: 2200, to: 600, q: 0.7, attack: 0.1, space: 0.3, pan: -0.25 });
+        A.voice({ freq: 84, glideTo: 60, dur: 0.22, gain: 0.065, ratio: 0.5, index: 7.8, idx2: 2.4, ratio2: 1.5, type: "wood", delay: 0.23 });
         break;
       case "notify":
-        motif(to, [{ semi: 24, gain: 0.04, dur: 1.0 }, { semi: 31, gain: 0.03, at: 0.1, dur: 1.2 }]);
+        motif(to, [
+          { semi: 24, gain: 0.04, dur: 1.0, ratio: 3.53, index: 7.4, type: "bell", pan: -0.1 },
+          { semi: 31, gain: 0.028, at: 0.095, dur: 1.2, ratio: 4.73, index: 8.2, type: "metal", pan: 0.15 }
+        ]);
         break;
       case "labStart":
-        A.voice({ freq: to, dur: 0.5, gain: 0.06, space: 0.7 });
-        A.voice({ freq: to * 1.5, dur: 0.7, gain: 0.04, space: 0.8, delay: 0.05 });
+        A.voice({ freq: to, dur: 0.5, gain: 0.055, ratio: 2.01, index: 6.4, idx2: 2.2, ratio2: 3.53, type: "bell", space: 0.7 });
+        A.voice({ freq: to * 1.5, dur: 0.7, gain: 0.04, ratio: 3.17, index: 7.8, idx2: 2.6, ratio2: 1.41, type: "metal", space: 0.8, delay: 0.05 });
         break;
       case "labStop":
-        A.voice({ freq: to * 1.5, dur: 0.28, gain: 0.05, space: 0.4 });
-        A.voice({ freq: to, dur: 0.4, gain: 0.055, space: 0.4, delay: 0.06 });
+        A.voice({ freq: to * 1.5, dur: 0.28, gain: 0.05, ratio: 1.414, index: 8.4, idx2: 2.8, ratio2: 2.76, type: "metal", space: 0.4 });
+        A.voice({ freq: to, dur: 0.4, gain: 0.052, ratio: 2.01, index: 6.8, idx2: 2.0, ratio2: 3.53, type: "bell", space: 0.4, delay: 0.06 });
         break;
       default:
         break;
@@ -357,7 +716,12 @@ window.AurisAudio = (function () {
   A.test = function () {
     if (!A.enabled) return;
     var r = rootOf(A._current);
-    motif(r, [{ semi: 0, gain: 0.07, dur: 0.3 }, { semi: 4, gain: 0.07, at: 0.12, dur: 0.3 }, { semi: 7, gain: 0.07, at: 0.24, dur: 0.45 }, { semi: 12, gain: 0.08, at: 0.38, dur: 0.9 }], { type: "sine" });
+    motif(r, [
+      { semi: 0, gain: 0.065, dur: 0.3, ratio: 1.41, index: 7.5, type: "metal", pan: -0.2 },
+      { semi: 4, gain: 0.065, at: 0.11, dur: 0.3, ratio: 3.17, index: 6.8, type: "bell", pan: -0.08 },
+      { semi: 7, gain: 0.065, at: 0.22, dur: 0.45, ratio: 2.37, index: 8.6, type: "metal", pan: 0.08 },
+      { semi: 12, gain: 0.072, at: 0.35, dur: 0.9, ratio: 3.53, index: 7.2, type: "bell", pan: 0.2 }
+    ]);
   };
 
   /* helper per il Laboratorio */
@@ -366,6 +730,9 @@ window.AurisAudio = (function () {
   A.panNode = panNode;
   A.noiseBuffer = noiseBuffer;
   A.rootOf = rootOf;
+  A.filterHz = filterHz;
+  A.SCALES = SCALES;
+  A.FILTER_TYPES = FILTER_TYPES;
 
   /** Crea un bus dedicato al laboratorio, con guadagno controllabile e stop di sicurezza. */
   A.createLabBus = function () {
