@@ -9,9 +9,10 @@
  *  - due LFO (sinusoidale o sample & hold): uno modula il filtro, l'altro l'amplificazione
  *  - riverbero sintetico e limiti di guadagno
  *  - accensione separata di drone e suoni dell'interfaccia
- *  - profilo leggero per dispositivi mobili (IR più corte, niente oversampling,
- *    buffer molto ampio con latencyHint numerico, sospensione in background
- *    e ripresa al gesto)
+ *  - profilo leggero per dispositivi mobili (motore a 24 kHz, riverberi
+ *    algoritmici senza convoluzione, LFO e drone con meno oscillatori,
+ *    FM a un modulatore, buffer molto ampio con latencyHint numerico,
+ *    sospensione in background e ripresa al gesto)
  *  - API di basso livello usata dal Laboratorio (voice, noise, ctx)
  * Nessun campione esterno: tutto è sintetizzato, funziona offline.
  */
@@ -28,6 +29,11 @@ window.AurisAudio = (function () {
      (meno glitch e distorsioni). In assenza di supporto si ripiega su
      "playback" e poi sul contesto predefinito. */
   var MOBILE_LATENCY = 0.4;
+  /* Mobile: il motore gira a 24 kHz e il browser ricampiona in uscita. Si
+     dimezza il lavoro di oscillatori, filtri, delay e riverberi; la banda
+     utile arriva a 12 kHz, più che sufficiente per altoparlanti e cuffie
+     dei telefoni. Se il browser rifiuta la frequenza si usa quella nativa. */
+  var MOBILE_SAMPLE_RATE = 24000;
 
   var A = {
     ctx: null, master: null, ampMod: null, comp: null, wetIn: null, wetGain: null, dry: null,
@@ -84,7 +90,11 @@ window.AurisAudio = (function () {
   function now() { return A.ctx ? A.ctx.currentTime : 0; }
   function rootMidiOf(route) { return ROOTS[route] != null ? ROOTS[route] : 50; }
   function rootOf(route) { return midi(rootMidiOf(route)); }
-  function filterHz(norm) { return 80 * Math.pow(200, clamp(Number(norm) || 0, 0, 1)); }
+  function filterHz(norm) {
+    // a 24 kHz (profilo mobile) il taglio massimo effettivo è sotto Nyquist
+    var top = A.ctx ? Math.min(16000, A.ctx.sampleRate * 0.49) : 16000;
+    return 80 * Math.pow(top / 80, clamp(Number(norm) || 0, 0, 1));
+  }
 
   /* ------------------------------------------------------------- init */
   A.init = function () {
@@ -92,10 +102,13 @@ window.AurisAudio = (function () {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     if (LITE) {
-      try { A.ctx = new AC({ latencyHint: MOBILE_LATENCY }); }
+      try { A.ctx = new AC({ latencyHint: MOBILE_LATENCY, sampleRate: MOBILE_SAMPLE_RATE }); }
       catch (e1) {
-        try { A.ctx = new AC({ latencyHint: "playback" }); }
-        catch (e2) { try { A.ctx = new AC(); } catch (e3) { return null; } }
+        try { A.ctx = new AC({ latencyHint: MOBILE_LATENCY }); }
+        catch (e2) {
+          try { A.ctx = new AC({ latencyHint: "playback" }); }
+          catch (e3) { try { A.ctx = new AC(); } catch (e4) { return null; } }
+        }
       }
     } else {
       try { A.ctx = new AC({ latencyHint: "interactive" }); }
@@ -124,12 +137,22 @@ window.AurisAudio = (function () {
 
     A.dry = c.createGain(); A.dry.gain.value = 0.92; A.dry.connect(A.master);
 
-    // piccolo riverbero sintetico (impulse response generata)
-    var conv = c.createConvolver();
-    conv.buffer = makeIR(c, LITE ? 1.1 : 2.2);
+    // riverbero sintetico per i suoni dell'interfaccia: convoluzione sul
+    // desktop, rete di ritardi leggera (senza FFT) sul profilo mobile
+    var wetTail;
+    if (LITE) {
+      wetTail = buildLightVerb(c, {
+        times: [0.0191, 0.0257, 0.0313], fb: 0.58, damp: 3600,
+        pan: [-0.6, 0.6, 0], level: 0.42, hp: 300
+      });
+    } else {
+      wetTail = c.createConvolver();
+      wetTail.buffer = makeIR(c, 2.2);
+    }
     A.wetIn = c.createGain(); A.wetIn.gain.value = 1;
-    A.wetGain = c.createGain(); A.wetGain.gain.value = 0.26;
-    A.wetIn.connect(conv); conv.connect(A.wetGain); A.wetGain.connect(A.master);
+    A.wetGain = c.createGain(); A.wetGain.gain.value = LITE ? 0.4 : 0.26;
+    A.wetIn.connect(wetTail.input || wetTail);
+    (wetTail.output || wetTail).connect(A.wetGain); A.wetGain.connect(A.master);
 
     // canale del drone: uscita diretta + copia passata nel bit crush
     A.droneDry = c.createGain(); A.droneDry.gain.value = 0.0001; A.droneDry.connect(A.master);
@@ -151,11 +174,18 @@ window.AurisAudio = (function () {
 
     // effetti: mandate dal filtro master (post-filtro) verso il compressore
     A.plateIn = c.createGain(); A.plateIn.gain.value = 1;
-    A.plateConv = c.createConvolver();
-    A.plateConv.buffer = makePlateIR(c, LITE ? 1.05 : 1.9);
     A.plateGain = c.createGain(); A.plateGain.gain.value = 0.0001;
-    A.filterNode.connect(A.plateIn); A.plateIn.connect(A.plateConv);
-    A.plateConv.connect(A.plateGain); A.plateGain.connect(A.comp);
+    if (LITE) {
+      A.plateConv = buildLightVerb(c, {
+        times: [0.0297, 0.0371, 0.0411, 0.0437], fb: 0.72, damp: 3000,
+        pan: [-0.75, 0.75, -0.3, 0.3], level: 0.4, hp: 260
+      });
+    } else {
+      A.plateConv = c.createConvolver();
+      A.plateConv.buffer = makePlateIR(c, 1.9);
+    }
+    A.filterNode.connect(A.plateIn); A.plateIn.connect(A.plateConv.input || A.plateConv);
+    (A.plateConv.output || A.plateConv).connect(A.plateGain); A.plateGain.connect(A.comp);
 
     A.delayIn = c.createGain(); A.delayIn.gain.value = 1;
     A.delayGain = c.createGain(); A.delayGain.gain.value = 0.0001;
@@ -185,22 +215,31 @@ window.AurisAudio = (function () {
     tapeLines.forEach(function (ln) { wowG.connect(ln.delay.delayTime); flutG.connect(ln.delay.delayTime); });
     A._tape = { lines: tapeLines, wow: wow, flutter: flut };
 
-    // due LFO: LFO 1 → taglio del filtro (in cents), LFO 2 → amplificazione
-    var shBuf = makeSHBuffer(c);
+    // due LFO: LFO 1 → taglio del filtro (in cents), LFO 2 → amplificazione.
+    // Il generatore sample & hold è creato solo quando serve: sul desktop
+    // entrambi i generatori sono sempre pronti, sul mobile si risparmia CPU.
+    var shBuf = null;
+    function getShBuf() { if (!shBuf) shBuf = makeSHBuffer(c); return shBuf; }
     function buildLfo(target, n) {
-      var sine = c.createOscillator(); sine.type = "sine"; sine.frequency.value = 0.2;
-      var sineG = c.createGain(); sineG.gain.value = 1;
-      var sh = c.createBufferSource(); sh.buffer = shBuf; sh.loop = true;
-      sh.playbackRate.value = 0.2 / SH_STEP_RATE;
-      var smooth = c.createBiquadFilter(); smooth.type = "lowpass"; smooth.frequency.value = 800; smooth.Q.value = 0.4;
-      var shG = c.createGain(); shG.gain.value = 0;
       var out = c.createGain(); out.gain.value = 1;
       var depth = c.createGain(); depth.gain.value = 0;
-      sine.connect(sineG); sineG.connect(out);
-      sh.connect(smooth); smooth.connect(shG); shG.connect(out);
       out.connect(depth); depth.connect(target);
-      sine.start(); sh.start();
-      return { sine: sine, sineGain: sineG, sh: sh, shGain: shG, depth: depth, n: n };
+      var l = { out: out, depth: depth, n: n, freq: 0.2, ensureSh: ensureLfoSh };
+      var sine = c.createOscillator(); sine.type = "sine"; sine.frequency.value = 0.2;
+      var sineG = c.createGain(); sineG.gain.value = 1;
+      sine.connect(sineG); sineG.connect(out); sine.start();
+      l.sine = sine; l.sineGain = sineG;
+      if (!LITE) ensureLfoSh(l);
+      return l;
+    }
+    function ensureLfoSh(l) {
+      if (l.sh) return;
+      var sh = c.createBufferSource(); sh.buffer = getShBuf(); sh.loop = true;
+      sh.playbackRate.value = l.freq / SH_STEP_RATE;
+      var smooth = c.createBiquadFilter(); smooth.type = "lowpass"; smooth.frequency.value = 800; smooth.Q.value = 0.4;
+      var shG = c.createGain(); shG.gain.value = 0;
+      sh.connect(smooth); smooth.connect(shG); shG.connect(l.out); sh.start();
+      l.sh = sh; l.shGain = shG; l.smooth = smooth;
     }
     A._lfo = {};
     A._lfo[1] = buildLfo(A.filterNode.detune, 1);
@@ -287,6 +326,31 @@ window.AurisAudio = (function () {
       }
     }
     return buf;
+  }
+
+  /* Riverbero leggero per il profilo mobile: piccola rete di linee di ritardo
+     in parallelo con feedback e smorzamento (niente convoluzione FFT), con una
+     lieve modulazione dei tempi per evitare risonanze metalliche. Restituisce
+     { input, output } da collegare come un normale blocco. */
+  function buildLightVerb(c, cfg) {
+    var input = c.createGain(); input.gain.value = 1;
+    var hp = c.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = cfg.hp || 260; hp.Q.value = 0.5;
+    input.connect(hp);
+    var sum = c.createGain(); sum.gain.value = cfg.level == null ? 0.4 : cfg.level;
+    var mod = c.createOscillator(); mod.type = "sine"; mod.frequency.value = 0.29;
+    var modG = c.createGain(); modG.gain.value = 0.0011;
+    mod.connect(modG); mod.start();
+    cfg.times.forEach(function (t, i) {
+      var d = c.createDelay(0.5); d.delayTime.value = t;
+      try { modG.connect(d.delayTime); } catch (e) {}
+      var fb = c.createGain(); fb.gain.value = cfg.fb;
+      var damp = c.createBiquadFilter(); damp.type = "lowpass"; damp.frequency.value = cfg.damp || 3200; damp.Q.value = 0.3;
+      hp.connect(d);
+      d.connect(damp); damp.connect(fb); fb.connect(d);
+      var pan = panNode(cfg.pan && cfg.pan[i] != null ? cfg.pan[i] : 0);
+      d.connect(pan); pan.connect(sum);
+    });
+    return { input: input, output: sum, nodes: [mod] };
   }
 
   /* Saturazione morbida simile al nastro magnetico: guadagno unitario ai bassi livelli. */
@@ -396,7 +460,7 @@ window.AurisAudio = (function () {
     var t = now(), cfg = A.filterCfg;
     try {
       A.filterNode.type = cfg.enabled ? cfg.type : "allpass";
-      A.filterNode.frequency.setTargetAtTime(cfg.enabled ? filterHz(cfg.freq) : 16000, t, 0.03);
+      A.filterNode.frequency.setTargetAtTime(cfg.enabled ? filterHz(cfg.freq) : (A.ctx ? Math.min(16000, A.ctx.sampleRate * 0.49) : 16000), t, 0.03);
       A.filterNode.Q.setTargetAtTime(cfg.q, t, 0.03);
     } catch (e) {}
   }
@@ -436,10 +500,12 @@ window.AurisAudio = (function () {
       var cfg = n === 1 ? A.lfo1 : A.lfo2, l = A._lfo[n];
       if (!cfg || !l) return;
       try {
+        l.freq = cfg.rate;
         l.sine.frequency.setTargetAtTime(cfg.rate, t, 0.03);
-        l.sh.playbackRate.setTargetAtTime(cfg.rate / SH_STEP_RATE, t, 0.03);
+        if (cfg.wave === "sh" && l.ensureSh) l.ensureSh(l);
+        if (l.sh) l.sh.playbackRate.setTargetAtTime(cfg.rate / SH_STEP_RATE, t, 0.03);
         l.sineGain.gain.setTargetAtTime(cfg.wave === "sh" ? 0 : 1, t, 0.02);
-        l.shGain.gain.setTargetAtTime(cfg.wave === "sh" ? 1 : 0, t, 0.02);
+        if (l.shGain) l.shGain.gain.setTargetAtTime(cfg.wave === "sh" ? 1 : 0, t, 0.02);
         if (n === 1) {
           // il taglio del filtro oscilla in ottave (detune in cents)
           l.depth.gain.setTargetAtTime(cfg.depth * LFO1_CENTS, t, 0.04);
@@ -576,7 +642,7 @@ window.AurisAudio = (function () {
     if (!A._amb) return;
     A._amb.timer = setTimeout(function () {
       if (!A._amb) return;
-      rotateDrone();
+      if (!document.hidden) rotateDrone();
       scheduleDrone();
     }, 3400 + Math.random() * 3200);
   }
@@ -612,6 +678,15 @@ window.AurisAudio = (function () {
     var vGain = [0.17, 0.15, 0.13];
     var vMul = [1, 2, 2];
     var vPan = [-0.28, 0.3, 0];
+    // Mobile: un solo morph e una sola deriva condivisi tra le tre voci
+    // (stessi movimenti lenti, quattro oscillatori in meno).
+    var shMorph = null, shDrift = null;
+    if (LITE) {
+      shMorph = c.createOscillator(); shMorph.frequency.value = 0.026;
+      shDrift = c.createOscillator(); shDrift.frequency.value = 0.052;
+      shMorph.start(t); shDrift.start(t);
+      nodes.push(shMorph, shDrift);
+    }
     for (var i = 0; i < 3; i++) {
       var f0 = droneFreq(amb, amb.degree[i], vMul[i]);
       var oa = c.createOscillator(); oa.setPeriodicWave(makeWave(c, 1.18 + i * 0.17, 0.55));
@@ -626,16 +701,21 @@ window.AurisAudio = (function () {
       oa.connect(ga); ob.connect(gb); ga.connect(pan); gb.connect(pan); pan.connect(vg); vg.connect(lp);
 
       // morph lento tra i due timbri (wavetable crossfade)
-      var morph = c.createOscillator(); morph.frequency.value = 0.019 + i * 0.011;
+      var morph = shMorph, drift = shDrift;
+      if (!LITE) {
+        morph = c.createOscillator(); morph.frequency.value = 0.019 + i * 0.011;
+        drift = c.createOscillator(); drift.frequency.value = 0.041 + i * 0.017;
+        nodes.push(morph, drift);
+      }
       var mgA = c.createGain(); mgA.gain.value = 0.5; morph.connect(mgA); mgA.connect(ga.gain);
       var mgB = c.createGain(); mgB.gain.value = -0.5; morph.connect(mgB); mgB.connect(gb.gain);
 
       // leggera deriva di intonazione
-      var dl = c.createOscillator(); dl.frequency.value = 0.041 + i * 0.017;
-      var dg = c.createGain(); dg.gain.value = 6; dl.connect(dg); dg.connect(oa.detune); dg.connect(ob.detune);
+      var dg = c.createGain(); dg.gain.value = 6; drift.connect(dg); dg.connect(oa.detune); dg.connect(ob.detune);
 
-      oa.start(t); ob.start(t); morph.start(t); dl.start(t);
-      nodes.push(oa, ob, morph, dl);
+      oa.start(t); ob.start(t);
+      if (!LITE) { morph.start(t); drift.start(t); }
+      nodes.push(oa, ob);
       amb.voices.push({ oa: oa, ob: ob, pan: pan, gain: vg, mul: vMul[i], freq: f0 });
     }
 
@@ -740,7 +820,7 @@ window.AurisAudio = (function () {
       mods.push(m, mg);
     }
     addMod(ratio, index, 0.42);
-    addMod(ratio2, index2, 0.6);
+    if (!LITE) addMod(ratio2, index2, 0.6);
 
     var vca = c.createGain();
     vca.gain.setValueAtTime(0.0001, t0);
