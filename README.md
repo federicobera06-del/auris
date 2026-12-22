@@ -4,6 +4,8 @@ Sito web **statico** in italiano dedicato alla psicoacustica e alla percezione u
 
 Nessun build step, nessuna dipendenza, nessun account, nessun cookie e nessun tracciamento: solo file HTML, CSS e JavaScript.
 
+**Sito online:** https://federicobera06-del.github.io/auris/ · **Repository:** https://github.com/federicobera06-del/auris
+
 ---
 
 ## Apertura
