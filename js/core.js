@@ -1,0 +1,378 @@
+/* AURIS — core.js
+ * Stato, persistenza, router hash, audio di interfaccia, command palette, modali.
+ * Le viste si registrano con App.register(nome, {title, render(query), bind(host, query)}).
+ */
+(function () {
+  "use strict";
+  var A = window.AurisAudio, N = window.AurisNews, D = window.AURIS;
+  var views = {};
+  var NAV = ["home", "news", "storia", "artisti", "biblioteca", "laboratorio", "glossario", "metodo"];
+
+  var ICONS = {
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M12 4.2c3.2 0 5.8 2.6 5.8 7.8M12 7.4c1.8 0 3 1.6 3 4.6M12 19.8c-3.2 0-5.8-2.6-5.8-7.8M12 16.6c-1.8 0-3-1.6-3-4.6"/></svg>',
+    news: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 5h12v14H7a2 2 0 0 1-2-2V5z"/><path d="M17 9h2v8a2 2 0 0 1-2 2M8.5 8.5h5M8.5 11.5h5M8.5 14.5h3"/></svg>',
+    storia: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 6.5c-2-1.3-4.5-1.6-7-1v12c2.5-.6 5-.3 7 1 2-1.3 4.5-1.6 7-1v-12c-2.5-.6-5-.3-7 1z"/><path d="M12 6.5v12"/></svg>',
+    artisti: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 17.5V6.5l8-1.5v10.5"/><circle cx="6.8" cy="17.5" r="2.2"/><circle cx="14.8" cy="15.5" r="2.2"/></svg>',
+    biblioteca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 5.5h4v13H5zM9.5 5.5h4v13h-4zM14.6 6l3.4-.9 2.5 12.4-3.4.9z"/></svg>',
+    laboratorio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 12h2l1.8-5 2.6 10 2.2-12 2.4 14 2-8 1.6 3h3.4"/></svg>',
+    glossario: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 5.5h9a2 2 0 0 1 2 2V19H7a2 2 0 0 1-2-2V5.5z"/><path d="M16.5 8.5H19V17a2 2 0 0 1-2 2M8 9h5M8 12h4"/></svg>',
+    metodo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3.5l7 2.8v5.2c0 4.2-2.9 7.3-7 8.8-4.1-1.5-7-4.6-7-8.8V6.3l7-2.8z"/><path d="M8.7 12l2.3 2.3 4.3-4.6"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
+    wave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12h1.6l1.7-4.5 2.4 9 2.2-11 2.4 13 2-8 1.5 3.5H21"/></svg>',
+    sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>',
+    ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 5h5v5M19 5l-8 8M11 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V13"/></svg>',
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 6.5c-2-1.3-4.5-1.6-7-1v12c2.5-.6 5-.3 7 1 2-1.3 4.5-1.6 7-1v-12c-2.5-.6-5-.3-7 1z"/><path d="M12 6.5v12"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>'
+  };
+
+  var LABELS = { home: "Atlante", news: "Notizie", storia: "Storia", artisti: "Artisti", biblioteca: "Biblioteca", laboratorio: "Laboratorio", glossario: "Glossario", metodo: "Metodo" };
+
+  /* ------------------------------------------------------------ storage */
+  var SETTINGS_KEY = "auris.settings.v1", PROGRESS_KEY = "auris.progress.v1";
+  var settings = { audio: true, volume: 0.55, ambience: false, rss: true, proxy: (N.config && N.config.DEFAULT_PROXY) || "" };
+  var progress = { chapters: {}, modules: {}, saved: {} };
+  function loadJSON(key, fallback) {
+    try { var raw = localStorage.getItem(key); if (!raw) return fallback; var o = JSON.parse(raw); return o && typeof o === "object" ? o : fallback; } catch (e) { return fallback; }
+  }
+  function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {} }
+  function saveProgress() { try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) {} }
+  function assign(target, src) { if (src) Object.keys(src).forEach(function (k) { target[k] = src[k]; }); }
+
+  /* ------------------------------------------------------------- helpers */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function qs(sel, root) { return (root || document).querySelector(sel); }
+  function qsa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function safeUrl(u) { u = String(u || ""); return /^https?:\/\//i.test(u) ? u : "#"; }
+  function scholar(text) { return "https://scholar.google.com/scholar?q=" + encodeURIComponent(text); }
+  function yt(q) { return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q); }
+  function debounce(fn, ms) { var t; return function () { var a = arguments, ctx = this; clearTimeout(t); t = setTimeout(function () { fn.apply(ctx, a); }, ms || 120); }; }
+  function fmtDate(iso) {
+    if (!iso) return "";
+    var d = new Date(iso); if (isNaN(d)) return String(iso);
+    try { return d.toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" }); } catch (e) { return d.toISOString().slice(0, 10); }
+  }
+  function fmtDateTime(ms) {
+    if (!ms) return "—";
+    var d = new Date(ms); try { return d.toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }) + ", " + d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }); } catch (e) { return d.toISOString(); }
+  }
+  function norm(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function label(route) { return LABELS[route] || route; }
+  function icon(name) { return ICONS[name] || ""; }
+
+  /* --------------------------------------------------------------- toasts */
+  function toast(msg, kind) {
+    var host = qs("#toasts"); if (!host) return;
+    var d = document.createElement("div");
+    d.className = "toast" + (kind ? " toast-" + kind : "");
+    d.setAttribute("role", "status");
+    d.textContent = msg;
+    host.appendChild(d);
+    setTimeout(function () { d.classList.add("out"); }, 2600);
+    setTimeout(function () { try { host.removeChild(d); } catch (e) {} }, 3200);
+  }
+
+  /* ------------------------------------------------------------- modale */
+  var modalEl, paletteEl, lastFocus = null;
+  function openModal(html, cls) {
+    lastFocus = document.activeElement;
+    modalEl = qs("#modal"); qs("#modal-body").innerHTML = html;
+    modalEl.querySelector(".modal-card").className = "modal-card" + (cls ? " " + cls : "");
+    modalEl.hidden = false;
+    document.body.classList.add("modal-open");
+    var x = modalEl.querySelector(".modal-x"); if (x) x.focus();
+  }
+  function closeModal() {
+    if (!modalEl) return;
+    modalEl.hidden = true; qs("#modal-body").innerHTML = "";
+    document.body.classList.remove("modal-open");
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
+  }
+
+  /* --------------------------------------------------- audio di interfaccia */
+  function syncAudioUI() {
+    var on = !!(A.enabled && A.ctx);
+    var b = qs("#btn-audio"); if (b) { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
+    var l = qs("#audio-label"); if (l) l.textContent = on ? "Audio attivo" : "Audio spento";
+    var s = qs("#opt-sound"); if (s) s.checked = !!settings.audio;
+    var v = qs("#vol"); if (v) v.value = settings.volume;
+    var vo = qs("#vol-out"); if (vo) vo.textContent = Math.round(settings.volume * 100) + "%";
+    var am = qs("#opt-amb"); if (am) am.checked = !!settings.ambience;
+  }
+  function enableAudio(silent) {
+    if (!A.setEnabled(true)) { toast("Questo browser non supporta la Web Audio API.", "err"); return false; }
+    A.setVolume(settings.volume);
+    if (settings.ambience) A.setAmbience(true);
+    settings.audio = true; saveSettings(); syncAudioUI();
+    if (!silent) A.ui("toggleOn");
+    return true;
+  }
+  function disableAudio() {
+    if (A.enabled) A.ui("toggleOff");
+    settings.audio = false; saveSettings();
+    setTimeout(function () { A.setEnabled(false); syncAudioUI(); }, 260);
+  }
+  function onFirstGesture(ev) {
+    if (!settings.audio) return;
+    var t = ev.target;
+    if (t && t.closest && t.closest("#btn-audio, #audio-panel, #btn-audio-cfg")) return;
+    if (A.enabled && A.ctx) return;
+    enableAudio(true);
+  }
+  function bindAudio() {
+    A.setVolume(settings.volume);
+    syncAudioUI();
+    document.addEventListener("pointerdown", onFirstGesture, true);
+    document.addEventListener("keydown", onFirstGesture, true);
+    document.addEventListener("auris:audiochange", function () { settings.audio = true; saveSettings(); syncAudioUI(); });
+
+    var btn = qs("#btn-audio"); if (btn) btn.addEventListener("click", function () {
+      if (A.enabled && A.ctx) { disableAudio(); syncAudioUI(); toast("Audio dell'interfaccia disattivato."); }
+      else { if (enableAudio(false)) toast("Audio attivo: le transizioni sono sonorizzate. Regola il volume dal pannello."); }
+    });
+    var cfg = qs("#btn-audio-cfg"), panel = qs("#audio-panel");
+    if (cfg && panel) {
+      cfg.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var show = panel.hidden; panel.hidden = !show; cfg.setAttribute("aria-expanded", show ? "true" : "false");
+        A.ui(show ? "open" : "close");
+      });
+      document.addEventListener("click", function (ev) { if (!panel.hidden && !panel.contains(ev.target) && ev.target !== cfg && !cfg.contains(ev.target)) { panel.hidden = true; cfg.setAttribute("aria-expanded", "false"); } });
+    }
+    var s = qs("#opt-sound"); if (s) s.addEventListener("change", function () { if (s.checked) enableAudio(false); else disableAudio(); });
+    var vol = qs("#vol"); if (vol) vol.addEventListener("input", function () {
+      settings.volume = Math.max(0, Math.min(1, Number(vol.value) || 0)); A.setVolume(settings.volume);
+      var vo = qs("#vol-out"); if (vo) vo.textContent = Math.round(settings.volume * 100) + "%"; saveSettings();
+    });
+    var amb = qs("#opt-amb"); if (amb) amb.addEventListener("change", function () {
+      settings.ambience = amb.checked; saveSettings();
+      if (amb.checked && !(A.enabled && A.ctx)) { settings.ambience = true; enableAudio(false); A.setAmbience(true); }
+      else A.setAmbience(amb.checked);
+      A.ui("select");
+    });
+    var test = qs("#btn-test"); if (test) test.addEventListener("click", function () {
+      if (!(A.enabled && A.ctx)) enableAudio(true);
+      A.test();
+    });
+  }
+
+  /* ---------------------------------------------------------------- router */
+  function parseHash() {
+    var h = location.hash.replace(/^#\/?/, "");
+    var qi = h.indexOf("?");
+    var path = qi >= 0 ? h.slice(0, qi) : h;
+    var query = {};
+    if (qi >= 0) h.slice(qi + 1).split("&").forEach(function (p) {
+      if (!p) return; var kv = p.split("="); var k = decodeURIComponent(kv[0] || ""); var v = decodeURIComponent((kv[1] || "").replace(/\+/g, " "));
+      if (k) query[k] = v;
+    });
+    var parts = path.split("/").filter(Boolean);
+    var route = parts[0] || "home";
+    if (!views[route]) route = "home";
+    return { route: route, param: parts[1] || null, query: query };
+  }
+  function go(route, query) {
+    var q = "";
+    if (query) {
+      var pairs = [];
+      Object.keys(query).forEach(function (k) { if (query[k] !== undefined && query[k] !== null && query[k] !== "") pairs.push(encodeURIComponent(k) + "=" + encodeURIComponent(query[k])); });
+      if (pairs.length) q = "?" + pairs.join("&");
+    }
+    var target = "#/" + route + q;
+    if (location.hash === target) renderRoute(); else location.hash = target;
+  }
+  var lastRoute = null;
+  function renderRoute() {
+    var p = parseHash(), def = views[p.route];
+    if (!def) return;
+    if (lastRoute === "laboratorio" && p.route !== "laboratorio" && window.AurisLab) window.AurisLab.stopAll();
+    var host = qs("#view");
+    var prev = lastRoute;
+    lastRoute = p.route;
+    state.route = p.route; state.query = p.query; state.param = p.param;
+    document.title = (def.title || label(p.route)) + " · AURIS — Atlante di psicoacustica";
+    qsa("#mainnav a").forEach(function (a) { var on = a.getAttribute("data-route") === p.route; a.classList.toggle("is-active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    /* Su schermi stretti la navigazione scorre in orizzontale: porta in vista la voce attiva. */
+    var navEl = qs("#mainnav");
+    if (navEl && navEl.scrollWidth > navEl.clientWidth + 1) {
+      var curNav = qs('a[aria-current="page"]', navEl);
+      if (curNav) {
+        var nr = navEl.getBoundingClientRect(), cr = curNav.getBoundingClientRect();
+        navEl.scrollLeft += (cr.left + cr.width / 2) - (nr.left + nr.width / 2);
+      }
+    }
+    try {
+      host.innerHTML = def.render(p.query || {}, p.param);
+      if (def.bind) def.bind(host, p.query || {}, p.param);
+    } catch (e) {
+      console.error("AURIS view error:", e);
+      host.innerHTML = '<section class="view"><div class="empty-state"><h2>Qualcosa è andato storto</h2><p>Ricarica la pagina o torna all\'atlante.</p><a class="btn btn-gold" href="#/home">Torna all\'atlante</a></div></section>';
+    }
+    qs("#app").classList.remove("menu-open");
+    if (prev && prev !== p.route && A.enabled) A.ui("nav", { from: prev, to: p.route });
+    window.scrollTo(0, 0);
+  }
+  function register(name, def) { views[name] = def; }
+
+  var state = {
+    route: "home", query: {}, param: null,
+    news: {
+      items: [], fetchedAt: 0, statuses: [], loading: false, error: null, loaded: false, fromFallback: false,
+      filters: { q: "", days: "365", tier: "all", peer: true, oa: false, saved: false, sort: "recent" }
+    }
+  };
+
+  /* ------------------------------------------------------------- palette */
+  var searchIndex = null, palActive = 0, palResults = [];
+  function buildIndex() {
+    var idx = [];
+    NAV.forEach(function (r) { idx.push({ type: "Sezione", title: label(r), sub: "Pagina dell'atlante", kw: r, action: function () { go(r); } }); });
+    D.history.forEach(function (c) { idx.push({ type: "Capitolo", title: c.num + " · " + c.title, sub: c.years + " — " + c.kicker, kw: "storia " + c.title + " " + c.years, action: function () { go("storia", { cap: c.id }); } }); });
+    D.glossary.forEach(function (g) { idx.push({ type: "Glossario", title: g.t, sub: g.en || (g.tags || []).join(", "), kw: (g.en || "") + " " + g.def + " " + (g.tags || []).join(" "), action: function () { go("glossario", { q: g.t }); } }); });
+    D.books.forEach(function (b) { idx.push({ type: "Libro", title: b.title, sub: b.author + " · " + b.year, kw: b.why + " " + (b.tags || []).join(" "), action: function () { go("biblioteca", { q: b.title, tab: "libri" }); } }); });
+    D.papers.forEach(function (p) { idx.push({ type: "Articolo", title: p.title, sub: p.authors + " · " + p.year, kw: p.why + " " + p.venue, action: function () { go("biblioteca", { q: p.title, tab: "papers" }); } }); });
+    D.artists.forEach(function (a) { idx.push({ type: "Artista", title: a.name, sub: a.years + " · " + a.cat, kw: a.why + " " + (a.works || []).join(" "), action: function () { go("artisti", { q: a.name }); } }); });
+    D.myths.forEach(function (m) { idx.push({ type: "Mito", title: m.claim, sub: "Verità: " + m.status, kw: m.what + " " + m.evidence, action: function () { go("metodo", { myth: m.id }); } }); });
+    (window.AurisLab ? window.AurisLab.defs.concat([window.AurisLab.jnd]) : []).forEach(function (e) { idx.push({ type: "Esperimento", title: e.title, sub: e.tag, kw: e.aim, action: function () { go("laboratorio", { exp: e.id }); } }); });
+    return idx;
+  }
+  function palFind(q) {
+    if (!searchIndex) searchIndex = buildIndex();
+    q = norm(q).trim();
+    if (!q) {
+      return [
+        { type: "Suggerito", title: "Laboratorio: Battimenti e rugosità", sub: "Ascolta la percezione", action: function () { go("laboratorio", { exp: "battimenti" }); } },
+        { type: "Suggerito", title: "Storia: Boezio e il Medioevo", sub: "Capitolo III", action: function () { go("storia", { cap: "cap-3" }); } },
+        { type: "Suggerito", title: "Metodo: come riconoscere una bufala", sub: "Checklist e segnali d'allarme", action: function () { go("metodo"); } },
+        { type: "Suggerito", title: "Notizie scientifiche aggiornate", sub: "OpenAlex + Europe PMC", action: function () { go("news"); } }
+      ];
+    }
+    var tokens = q.split(/\s+/).filter(Boolean), out = [];
+    for (var i = 0; i < searchIndex.length; i++) {
+      var it = searchIndex[i], hay = norm(it.title + " " + it.sub + " " + (it.kw || ""));
+      var ok = true, sc = 0, t = norm(it.title);
+      for (var j = 0; j < tokens.length; j++) { if (hay.indexOf(tokens[j]) < 0) { ok = false; break; } }
+      if (!ok) continue;
+      if (t.indexOf(q) === 0) sc += 14; else if (t.indexOf(q) >= 0) sc += 9;
+      else if (norm(it.sub).indexOf(q) >= 0) sc += 5;
+      else sc += 2;
+      sc -= Math.min(4, (it.kw || "").length / 400);
+      out.push({ it: it, sc: sc });
+    }
+    out.sort(function (a, b) { return b.sc - a.sc || a.it.title.localeCompare(b.it.title); });
+    return out.slice(0, 14).map(function (o) { return o.it; });
+  }
+  function palRender() {
+    var host = qs("#palette-results"); if (!host) return;
+    if (!palResults.length) { host.innerHTML = '<div class="pal-empty">Nessun risultato. Prova con «Shepard», «Helmholtz», «mascheramento», «battimenti»…</div>'; return; }
+    host.innerHTML = palResults.map(function (r, i) {
+      return '<button type="button" class="pal-item' + (i === palActive ? " is-active" : "") + '" data-i="' + i + '" role="option" aria-selected="' + (i === palActive) + '"><span class="pal-type">' + esc(r.type) + '</span><span class="pal-text"><span class="pal-title">' + esc(r.title) + '</span><span class="pal-sub">' + esc(r.sub || "") + "</span></span></button>";
+    }).join("");
+  }
+  function palUpdate() { palResults = palFind(qs("#palette-input").value); palActive = 0; palRender(); }
+  function palSelect(i) {
+    var r = palResults[i]; if (!r) return;
+    closePalette();
+    if (A.enabled) A.ui("select");
+    r.action();
+  }
+  function openPalette() {
+    paletteEl = qs("#palette"); if (!paletteEl) return;
+    paletteEl.hidden = false; document.body.classList.add("modal-open");
+    lastFocus = document.activeElement;
+    var inp = qs("#palette-input"); inp.value = ""; palUpdate();
+    setTimeout(function () { inp.focus(); }, 20);
+    if (A.enabled) A.ui("open");
+  }
+  function closePalette() {
+    if (!paletteEl) return;
+    paletteEl.hidden = true; document.body.classList.remove("modal-open");
+    if (!qs("#modal") || qs("#modal").hidden) document.body.classList.remove("modal-open");
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
+  }
+
+  /* ------------------------------------------------------------ struttura */
+  function renderChrome() {
+    var nav = qs("#mainnav");
+    if (nav) {
+      nav.innerHTML = NAV.map(function (r) {
+        return '<a class="nav-item" href="#/' + r + '" data-route="' + r + '"><span class="nav-ico" aria-hidden="true">' + icon(r) + '</span><span class="nav-txt">' + esc(label(r)) + "</span></a>";
+      }).join("");
+      nav.addEventListener("mouseover", function (ev) { var a = ev.target.closest && ev.target.closest(".nav-item"); if (a) A.ui("hover"); });
+    }
+    var foot = qs("#footer-nav");
+    if (foot) {
+      foot.innerHTML = NAV.map(function (r) { return '<a href="#/' + r + '">' + esc(label(r)) + "</a>"; }).join("");
+    }
+    var yr = qs("#year"); if (yr) yr.textContent = String(new Date().getFullYear());
+  }
+
+  function bindGlobalKeys() {
+    document.addEventListener("keydown", function (ev) {
+      var tag = (ev.target && ev.target.tagName) || "";
+      var typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target && ev.target.isContentEditable);
+      if ((ev.ctrlKey || ev.metaKey) && (ev.key === "k" || ev.key === "K")) { ev.preventDefault(); var p = qs("#palette"); if (p && !p.hidden) closePalette(); else openPalette(); return; }
+      if (ev.key === "Escape") {
+        var p2 = qs("#palette"); if (p2 && !p2.hidden) { closePalette(); return; }
+        var m = qs("#modal"); if (m && !m.hidden) { closeModal(); return; }
+        var ap = qs("#audio-panel"); if (ap && !ap.hidden) { ap.hidden = true; return; }
+        return;
+      }
+      if (typing) return;
+      if (ev.key === "/") { ev.preventDefault(); openPalette(); return; }
+      // frecce per il libro di storia
+      if (state.route === "storia" && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+        var diff = ev.key === "ArrowRight" ? 1 : -1;
+        var cur = D.history.findIndex(function (c) { return c.id === state.historyId; });
+        if (cur < 0) cur = 0;
+        var nx = cur + diff;
+        if (nx >= 0 && nx < D.history.length) { ev.preventDefault(); go("storia", { cap: D.history[nx].id }); }
+      }
+    });
+  }
+  function bindPalette() {
+    paletteEl = qs("#palette"); if (!paletteEl) return;
+    var inp = qs("#palette-input");
+    inp.addEventListener("input", debounce(palUpdate, 60));
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowDown") { ev.preventDefault(); palActive = Math.min(palResults.length - 1, palActive + 1); palRender(); var el = qs(".pal-item.is-active"); if (el) el.scrollIntoView({ block: "nearest" }); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); palActive = Math.max(0, palActive - 1); palRender(); var el2 = qs(".pal-item.is-active"); if (el2) el2.scrollIntoView({ block: "nearest" }); }
+      else if (ev.key === "Enter") { ev.preventDefault(); palSelect(palActive); }
+    });
+    paletteEl.addEventListener("click", function (ev) {
+      if (ev.target === paletteEl) { closePalette(); return; }
+      var b = ev.target.closest && ev.target.closest(".pal-item"); if (b) palSelect(Number(b.getAttribute("data-i")));
+    });
+    modalEl = qs("#modal");
+    if (modalEl) {
+      modalEl.addEventListener("click", function (ev) { if (ev.target === modalEl) closeModal(); });
+      var x = modalEl.querySelector(".modal-x"); if (x) x.addEventListener("click", closeModal);
+    }
+  }
+
+  /* --------------------------------------------------------------- start */
+  function start() {
+    assign(settings, loadJSON(SETTINGS_KEY, {}));
+    if (typeof settings.volume !== "number") settings.volume = 0.55;
+    settings.volume = Math.max(0, Math.min(1, settings.volume));
+    var pr = loadJSON(PROGRESS_KEY, {});
+    if (pr && typeof pr === "object") { progress.chapters = pr.chapters || {}; progress.modules = pr.modules || {}; progress.saved = pr.saved || {}; }
+    renderChrome(); bindAudio(); bindPalette(); bindGlobalKeys();
+    window.addEventListener("hashchange", renderRoute);
+    renderRoute();
+    var hs = qs("#hero-search");
+    if (hs) hs.addEventListener("click", openPalette);
+  }
+
+  window.App = {
+    esc: esc, qs: qs, qsa: qsa, icon: icon, label: label, safeUrl: safeUrl, scholar: scholar, yt: yt, norm: norm,
+    fmtDate: fmtDate, fmtDateTime: fmtDateTime, debounce: debounce, toast: toast, icon: icon,
+    go: go, register: register, state: state, get settings() { return settings; }, saveSettings: saveSettings,
+    get progress() { return progress; }, saveProgress: saveProgress, progress: progress, settings: settings,
+    openModal: openModal, closeModal: closeModal, openPalette: openPalette,
+    syncAudioUI: syncAudioUI, enableAudio: enableAudio, start: start, LABELS: LABELS, NAV: NAV, ROOTS: A
+  };
+})();

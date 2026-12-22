@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0c11">
+  <title>AURIS — Atlante di psicoacustica</title>
+  <meta name="description" content="AURIS è l'atlante di psicoacustica: storia come libro, artisti, biblioteca di testi liberi, laboratorio interattivo, glossario, notizie scientifiche aggiornate con filtro anti-bufala e audio che sonorizza le transizioni.">
+  <meta property="og:title" content="AURIS — Atlante di psicoacustica">
+  <meta property="og:description" content="Come il suono diventa esperienza: storia, laboratorio, biblioteca, notizie scientifiche filtrate e metodo critico.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0d12'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23d3ab63'/%3E%3Cpath d='M32 14c9 0 16 7 16 18M32 22c5 0 8 4 8 10M32 50c-9 0-16-7-16-18M32 42c-5 0-8-4-8-10' fill='none' stroke='%23d3ab63' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <!-- Font esterni caricati in modo non bloccante: offline si usano i fallback di sistema -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=UnifrakturMaguntia&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=UnifrakturMaguntia&display=swap"></noscript>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body id="app">
+  <a class="skip-link" href="#view">Salta al contenuto</a>
+  <div class="bg-decor" aria-hidden="true"></div>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/home" aria-label="AURIS — Atlante di psicoacustica: torna all'atlante">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="4.2" fill="currentColor"/><path d="M24 9c7.2 0 12.5 5.6 12.5 14M24 15.5c3.8 0 6.3 3 6.3 7.5M24 39c-7.2 0-12.5-5.6-12.5-14M24 32.5c-3.8 0-6.3-3-6.3-7.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">AURIS</span>
+          <span class="brand-sub">Atlante di psicoacustica</span>
+        </span>
+      </a>
+
+      <nav id="mainnav" class="mainnav" aria-label="Sezioni dell'atlante"></nav>
+
+      <div class="topbar-actions">
+        <button id="hero-search" class="icon-btn search-btn" type="button" aria-label="Cerca nell'atlante" title="Cerca nell'atlante (Ctrl+K)">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <span class="search-label">Cerca</span>
+          <kbd class="search-kbd">Ctrl K</kbd>
+        </button>
+        <button id="btn-audio" class="icon-btn audio-btn" type="button" aria-pressed="false" aria-label="Audio dell'interfaccia: attiva o disattiva" title="Audio dell'interfaccia: clic per attivare o disattivare">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 12h1.6l1.7-4.5 2.4 9 2.2-11 2.4 13 2-8 1.5 3.5H21"/></svg>
+        </button>
+        <button id="btn-audio-cfg" class="icon-btn" type="button" aria-label="Impostazioni audio" aria-expanded="false" aria-controls="audio-panel" title="Impostazioni audio">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+        </button>
+      </div>
+
+      <div id="audio-panel" class="audio-panel" hidden role="dialog" aria-label="Impostazioni audio">
+        <div class="panel-head">
+          <span class="panel-title">Audio dell'atlante</span>
+          <span id="audio-label" class="panel-state">Audio spento</span>
+        </div>
+        <label class="switch-row" for="opt-sound">
+          <span>Suoni dell'interfaccia</span>
+          <input type="checkbox" id="opt-sound">
+        </label>
+        <label class="vol-row" for="vol">
+          <span class="vol-label">Volume</span>
+          <input type="range" id="vol" min="0" max="1" step="0.01" value="0.55">
+          <output id="vol-out" for="vol">55%</output>
+        </label>
+        <label class="switch-row" for="opt-amb">
+          <span>Tappeto ambientale</span>
+          <input type="checkbox" id="opt-amb">
+        </label>
+        <button type="button" class="btn btn-sm btn-ghost btn-block" id="btn-test">Prova suono</button>
+        <p class="panel-note">Ogni transizione tra sezioni è sonorizzata con un motivo sintetizzato in tempo reale dalla Web Audio API: nessun file audio scaricato. Il primo gesto sulla pagina attiva l'audio; puoi spegnerlo in qualsiasi momento con l'interruttore qui sopra.</p>
+      </div>
+    </div>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="brand-name">AURIS</span>
+        <p>Atlante di psicoacustica per lo studio. Contenuti didattici, nessuna consulenza medica. Le notizie arrivano da OpenAlex, Europe PMC e fonti selezionate; nessun cookie né tracciamento.</p>
+      </div>
+      <nav id="footer-nav" class="footer-nav" aria-label="Mappa del sito"></nav>
+      <div class="footer-meta">
+        <span>© <span id="year"></span> AURIS</span>
+        <span>Testi e sintesi originali · fonti citate</span>
+        <a href="#/metodo">Metodo e limiti</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <div id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+      <button type="button" class="modal-x icon-btn" aria-label="Chiudi la finestra">✕</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="palette" class="palette" hidden role="dialog" aria-modal="true" aria-label="Cerca nell'atlante">
+    <div class="palette-card">
+      <div class="palette-field">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input id="palette-input" type="text" placeholder="Cerca capitoli, termini, libri, artisti, esperimenti, miti…" autocomplete="off" spellcheck="false" aria-label="Cerca nell'atlante" role="combobox" aria-expanded="true" aria-controls="palette-results">
+        <kbd>Esc</kbd>
+      </div>
+      <div id="palette-results" class="palette-results" role="listbox" aria-label="Risultati"></div>
+      <div class="palette-foot">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> naviga</span>
+        <span><kbd>Invio</kbd> apri</span>
+        <span><kbd>Esc</kbd> chiudi</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dati e motore: script classici, nessun modulo ES, funziona anche da file:// -->
+  <script src="js/data-glossary.js"></script>
+  <script src="js/data-history.js"></script>
+  <script src="js/data-library.js"></script>
+  <script src="js/data-method.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/lab.js"></script>
+  <script src="js/news.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/views-shared.js"></script>
+  <script src="js/views-home.js"></script>
+  <script src="js/views-news.js"></script>
+  <script src="js/views-storia.js"></script>
+  <script src="js/views-artisti.js"></script>
+  <script src="js/views-biblioteca.js"></script>
+  <script src="js/views-laboratorio.js"></script>
+  <script src="js/views-glossario.js"></script>
+  <script src="js/views-metodo.js"></script>
+  <script src="js/boot.js"></script>
+</body>
+</html>
