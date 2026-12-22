@@ -940,7 +940,8 @@ window.AurisNews = (function () {
     loadCache: loadCache, saveCache: saveCache, isStale: isStale,
     fallbackItems: fallbackItems,
     scoreItem: scoreItem, relevanceScore: relevanceScore, anchorOf: anchorOf,
-    finalize: finalize,
+    finalize: finalize, mergeAndFinalize: mergeAndFinalize,
+    fromOpenAlex: fromOpenAlex, fromEPMC: fromEPMC, fromRssItem: fromRssItem,
     config: {
       TTL: TTL, MAX_ITEMS: MAX_ITEMS, WINDOW_DAYS: WINDOW_DAYS, DEFAULT_PROXY: DEFAULT_PROXY,
       CORE_JOURNALS: CORE_JOURNALS, RSS_FEEDS: RSS_FEEDS, OA_QUERIES: OA_QUERIES, EPMC_QUERY: EPMC_QUERY,

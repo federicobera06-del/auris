@@ -1,0 +1,45 @@
+name: Aggiorna notizie
+
+on:
+  schedule:
+    # ogni ora, a minuto 17 (UTC) per evitare la congestione al minuto 0
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-news
+  cancel-in-progress: false
+
+jobs:
+  update-news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Genera il feed delle notizie
+        env:
+          # Secret opzionale: se impostato, OpenAlex usa una chiave dedicata.
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: node scripts/update-news.js
+
+      - name: Pubblica il feed nella repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add js/news-feed.js
+          if git diff --cached --quiet; then
+            echo "Nessuna modifica al feed."
+          else
+            git commit -m "Aggiorna notizie automaticamente"
+            git push
+          fi

@@ -94,6 +94,64 @@
     }
   }
 
+  /* ---------- feed preconfezionato (js/news-feed.js, aggiornato da GitHub Actions)
+     Ogni visitatore carica lo stesso snapshot: niente limiti per IP, niente proxy
+     RSS lato browser. Se il feed manca o è vecchio si torna alle richieste live. */
+  var BAKED_MAX_AGE = 24 * 60 * 60 * 1000;
+
+  function bakedFeed() {
+    var f = window.AURIS_NEWS_FEED;
+    if (!f || !f.generatedAt || !Array.isArray(f.items) || !f.items.length) return null;
+    if (Date.now() - f.generatedAt > BAKED_MAX_AGE) return null;
+    return f;
+  }
+
+  function applyBaked() {
+    var f = bakedFeed();
+    if (!f) return false;
+    var st = App.state.news, rssOn = !!App.settings.rss;
+    var items = [];
+    f.items.forEach(function (it) {
+      if (!rssOn && it.isRss) return;
+      var c = Object.assign({}, it);
+      if (Array.isArray(c.keywords)) c.keywords = c.keywords.slice();
+      /* ricalcola punteggio, fascia e filtri con il codice del sito */
+      var fin = N.finalize ? N.finalize(c) : c;
+      if (fin) items.push(fin);
+    });
+    if (!items.length) return false;
+    items.sort(function (a, b) { return (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0); });
+    var statuses = (f.statuses || []).map(function (s) { return Object.assign({}, s); });
+    if (!rssOn) {
+      statuses.forEach(function (s) {
+        if (/^RSS · /.test(s.name || "")) {
+          s.ok = false; s.skipped = true; s.count = 0; s.error = null;
+          s.note = "fonti RSS divulgative disattivate nelle impostazioni";
+        }
+      });
+    }
+    var core = statuses.filter(function (s) { return !/^RSS · /.test(s.name || ""); });
+    var rss = statuses.filter(function (s) { return /^RSS · /.test(s.name || "") && !s.skipped; });
+    var coreErrors = core.filter(function (s) { return !s.ok; }).length;
+    var rssErrors = rss.filter(function (s) { return !s.ok; }).length;
+    st.items = items;
+    st.statuses = statuses;
+    st.fetchedAt = f.generatedAt;
+    st.fromFallback = false;
+    st.loaded = true;
+    st.loading = false;
+    st.error = null;
+    if (coreErrors) {
+      var notes = ["banche dati: " + coreErrors + " richieste su " + core.length + " senza risultati (OpenAlex o Europe PMC)"];
+      var skipNotes = statuses.filter(function (s) { return s.skipped && s.note && !/RSS/.test(s.name || ""); }).map(function (s) { return s.note; });
+      if (skipNotes.length) notes.push(skipNotes[0]);
+      if (rssErrors) notes.push("feed RSS divulgativi: " + rssErrors + " su " + rss.length + " non disponibili");
+      st.error = "Aggiornamento parziale — " + notes.join("; ") + ". Le voci disponibili sono mostrate qui sotto; i dettagli sono in «Dettaglio delle fonti interrogate».";
+    }
+    N.saveCache({ items: items, statuses: statuses, fetchedAt: f.generatedAt });
+    return true;
+  }
+
   /** Avvia l'aggiornamento se la cache è vecchia (o se force). */
   function ensure(force) {
     var st = App.state.news;
@@ -102,6 +160,19 @@
     if (!force) {
       if (st.fetchedAt && !N.isStale({ fetchedAt: st.fetchedAt })) return;
       if (st.lastTry && now - st.lastTry < 120000) return; // evita richieste ripetute dopo un errore
+    }
+    /* 1) snapshot server-side fresco: si applica subito, senza rete dal browser */
+    var baked = bakedFeed();
+    if (baked && (force || baked.generatedAt >= (st.fetchedAt || 0))) {
+      var had = st.fetchedAt || 0;
+      if (applyBaked()) {
+        if (force || st.fetchedAt > had) {
+          App.toast("Notizie aggiornate: " + st.items.length + " voci pertinenti.");
+          if (A && A.enabled && force) A.ui("notify");
+        }
+        emit();
+        return;
+      }
     }
     if (navigator.onLine === false) {
       if (!st.items.length) { st.items = N.fallbackItems() || []; st.fromFallback = true; }
