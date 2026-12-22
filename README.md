@@ -1,6 +1,6 @@
 # AURIS — Atlante di psicoacustica
 
-Sito web **statico** in italiano dedicato alla psicoacustica e alla percezione uditiva: storia come libro illustrato, artisti del suono, biblioteca di testi liberi, laboratorio audio interattivo, glossario, metodo critico e un aggregatore di notizie scientifiche aggiornato a ogni apertura.
+Sito web **statico** in italiano dedicato alla psicoacustica e alla percezione uditiva: storia come libro illustrato, artisti del suono, biblioteca di testi liberi, laboratorio audio interattivo, glossario, metodo critico e un aggregatore di notizie scientifiche aggiornato ogni ora da GitHub Actions.
 
 Nessun build step, nessuna dipendenza, nessun account, nessun cookie e nessun tracciamento: solo file HTML, CSS e JavaScript.
 
@@ -20,10 +20,14 @@ Nessun build step, nessuna dipendenza, nessun account, nessun cookie e nessun tr
 auris/
 ├─ index.html            guscio della pagina, barra superiore, palette, pannello audio
 ├─ css/style.css         tema scuro, componenti, animazioni, responsive
+├─ .github/workflows/
+│  └─ update-news.yml    workflow orario: esegue lo script e committa il feed
+├─ scripts/
+│  └─ update-news.js     generatore del feed notizie (Node 20, lanciato da GitHub Actions)
 └─ js/
    ├─ boot.js            avvio
    ├─ core.js            router hash (#/…), impostazioni, progressi, palette (Ctrl/⌘+K o /), toast
-   ├─ views-shared.js    helper condivisi + stato del motore notizie (cache, sottoscrizioni)
+   ├─ views-shared.js    helper condivisi + stato del motore notizie (feed, cache, sottoscrizioni)
    ├─ views-home.js      pagina Atlante
    ├─ views-news.js      pagina Notizie (filtri, schede, dettaglio in modale, fonti)
    ├─ views-storia.js    Storia (libro a capitoli)
@@ -32,7 +36,8 @@ auris/
    ├─ views-laboratorio.js Laboratorio audio
    ├─ views-glossario.js Glossario e miti
    ├─ views-metodo.js    Metodo scientifico, checklist, punteggi, aggregatore, FAQ
-   ├─ news.js            aggregatore client-side (OpenAlex, Europe PMC, RSS)
+   ├─ news.js            aggregatore (query, filtri, punteggi; usato dal browser e da Node)
+   ├─ news-feed.js       snapshot delle notizie generato dal workflow (non modificare a mano)
    ├─ audio.js           motore Web Audio (sonorizzazione transizioni, tappeto, API per il Laboratorio)
    ├─ lab.js             esperimenti del Laboratorio
    ├─ data-history.js    timeline, capitoli, persone
@@ -60,7 +65,16 @@ I collegamenti esterni a libri e articoli rimandano a fonti libere, biblioteche 
 
 ## Come funziona l'aggregatore delle notizie
 
-Il motore è in `js/news.js` ed è interamente client-side.
+Il filtro, le query e i punteggi sono in `js/news.js`; il download delle fonti e la scrittura dello snapshot sono in `scripts/update-news.js`, eseguito ogni ora da GitHub Actions. Il browser carica `js/news-feed.js` (lo stesso per tutti) e lo rifiltra con il codice del sito; solo se lo snapshot manca o è più vecchio di 24 ore torna a interrogare le fonti direttamente dal browser (stesso codice di `news.js`).
+
+### Come funziona l'aggiornamento orario
+
+1. Il workflow `.github/workflows/update-news.yml` parte ogni ora (minuto 17 UTC) o a mano dalla scheda **Actions** della repository (*Aggiorna notizie* → *Run workflow*).
+2. `node scripts/update-news.js` scarica OpenAlex, Europe PMC e i feed RSS direttamente dal server (senza proxy), applica lo stesso filtro del sito e scrive `js/news-feed.js` con voci già finalizzate e stato delle fonti.
+3. Il workflow committa `js/news-feed.js` su `main`; GitHub Pages ripubblica il sito in circa un minuto.
+4. Ogni visitatore, se la cache locale ha più di 20 minuti, carica il nuovo snapshot: stesse notizie per tutti, nessun limite legato al proprio IP, nessun proxy RSS nel browser.
+
+Il workflow può essere lanciato a mano in qualunque momento; GitHub può ritardare l'esecuzione programmata di qualche minuto e **sospende i workflow schedulati dopo 60 giorni senza attività nella repository** (basta un push o un avvio manuale per riattivarli). Se lo snapshot ha più di 24 ore, il sito torna automaticamente alle richieste live dal browser.
 
 ### Fonti
 
@@ -68,16 +82,18 @@ Il motore è in `js/news.js` ed è interamente client-side.
    `psychoacoustics`, `auditory perception`, `pitch perception`, `loudness perception`, `binaural hearing`, `sound localization`, `auditory streaming`, `auditory masking`, `consonance dissonance`, `otoacoustic emissions`, `music perception`, `music cognition`.
    Finestra: ultimi 400 giorni; esclusi alla fonte i lavori ritirati (`is_retracted:false`); 15 risultati per query; `mailto` identificativo per la cortesia d'uso.
 2. **Europe PMC** (letteratura biomedica e preprint): 1 ricerca con 20 clausole `TITLE_ABS:"…"` (solo titolo e abstract), combinate in OR, con la stessa finestra temporale.
-3. **Feed RSS divulgativi** (opzionali, attivabili dalle impostazioni): ScienceDaily Perception, ScienceDaily Acoustics, Acoustics.org (ASA), Nature News, letti attraverso un proxy pubblico (`api.allorigins.win`).
+3. **Feed RSS divulgativi**: ScienceDaily Perception, ScienceDaily Acoustics, Acoustics.org (ASA), Nature News, letti direttamente dal server durante l'aggiornamento orario. Sono opzionali e attivabili dalle impostazioni del sito; se disattivati viene tolto lo snapshot.
 
-I risultati delle banche dati vengono pubblicati appena arrivano (aggiornamento progressivo); i feed RSS non bloccano la vista.
+### Chiave API OpenAlex (opzionale)
 
-### Coda OpenAlex, errori e HTTP 429
+Senza chiave si usa il budget anonimo legato all'IP del runner GitHub. Per un budget dedicato basta aggiungere il secret `OPENALEX_API_KEY` della repository (*Settings → Secrets and variables → Actions → New repository secret*): lo script lo passa come parametro `api_key` a OpenAlex. Non serve modificare il codice e la chiave non compare mai nel sito pubblico.
 
-- Le query OpenAlex passano da una coda con **3 richieste in parallelo**.
-- Dopo un **HTTP 429** la query viene ritentata **una sola volta**, e solo se l'attesa suggerita da `Retry-After` o `X-RateLimit-Reset` è **≤ 45 secondi** (attesa minima 1,4 s). Se l'attesa è più lunga (budget giornaliero anonimo esaurito) non si ritenta: la coda si ferma, le query successive sono marcate come «non inviate» con l'attesa stimata (es. «riprova tra circa 23 ore») e l'avviso di aggiornamento parziale indica il motivo.
+### Errori e HTTP 429
+
+- Le query OpenAlex vengono inviate **una alla volta** con una breve pausa.
+- Dopo un **HTTP 429** la query viene ritentata **una sola volta**, e solo se l'attesa suggerita da `Retry-After` o `X-RateLimit-Reset` è **≤ 45 secondi** (attesa minima 1,4 s). Se l'attesa è più lunga (budget esaurito) non si ritenta: le query successive sono marcate come «non inviate» con l'attesa stimata (es. «riprova tra circa 23 ore») e l'avviso di aggiornamento parziale indica il motivo.
 - Se mancano risultati dalle banche dati (OpenAlex/Europe PMC) compare un avviso ben visibile sopra l'elenco; gli errori dei soli feed RSS sono segnalati nel dettaglio delle fonti e nel chip.
-- Se la rete manca del tutto e non c'è cache, vengono mostrate 3 voci reali di riferimento (marcate come tali, non notizie fresche).
+- Se il workflow non gira o fallisce per più di 24 ore, il browser torna alle richieste live; se manca anche la rete e non c'è cache, vengono mostrate 3 voci reali di riferimento (marcate come tali, non notizie fresche).
 
 ### Deduplica e filtri di esclusione
 
@@ -104,7 +120,8 @@ Ogni voce riceve un punteggio 0–100 (fascia: Solido 80–100, Affidabile 65–
 ### Cache e aggiornamento
 
 - Cache in `localStorage` (`auris.news.cache.v3`), TTL **20 minuti**, massimo **140 voci**; l'abstract in cache è ridotto a 1200 caratteri.
-- «Aggiorna ora» forza una nuova interrogazione. Se la cache è scaduta viene mostrata subito l'ultima copia e aggiornata in background.
+- All'apertura, se la cache è scaduta, il browser adotta l'ultimo snapshot `js/news-feed.js` (accettato fino a 24 ore dalla generazione) e lo rifiltra; se lo snapshot non è disponibile torna alle richieste live senza proxy.
+- «Aggiorna ora» forza l'adozione dell'ultimo snapshot disponibile (o una nuova interrogazione live se lo snapshot manca). Se la cache è scaduta viene mostrata subito l'ultima copia e aggiornata in background.
 - I filtri predefiniti della vista Notizie mostrano solo peer-reviewed; ricerca, periodo, fascia, open access e salvati sono combinabili.
 
 ---
@@ -124,7 +141,7 @@ Il Laboratorio offre 9 esperimenti dimostrativi (battimenti e rugosità, scala d
 
 ## Privacy e dati locali
 
-Nessun dato lascia il dispositivo tranne le richieste alle fonti pubbliche (OpenAlex, Europe PMC, proxy RSS). Nel `localStorage` del browser vengono salvati solo:
+Nessun dato personale viene raccolto o inviato. Le richieste alle fonti pubbliche (OpenAlex, Europe PMC, feed RSS) le fa normalmente **GitHub Actions** durante l'aggiornamento orario; il browser scarica solo i file statici del sito. Solo se lo snapshot manca o è più vecchio di 24 ore il browser interroga direttamente OpenAlex ed Europe PMC (e i feed RSS se attivati). Nel `localStorage` del browser vengono salvati solo:
 
 | Chiave | Contenuto |
 |---|---|
@@ -142,11 +159,24 @@ Per azzerare tutto basta cancellare i dati del sito dalle impostazioni del brows
 - **Triage automatico, non certificazione di verità.** Un punteggio alto indica una fonte tracciabile e peer-reviewed, non conclusioni corrette.
 - **Filtro di pertinenza euristico** (vedi sopra): possibile escludere studi legittimi o includere lavori di confine.
 - **Metadati incompleti o errati** nelle banche dati: abstract mancanti, nomi rivista non standard, ritiri non tempestivi, date di copertina.
-- **OpenAlex senza chiave API** ha un budget giornaliero limitato: se esaurito (HTTP 429 con attesa lunga) arrivano solo le voci di Europe PMC finché il budget non si azzera o si cambia rete. L'attesa è indicata nell'avviso.
-- **Proxy RSS pubblico** (`api.allorigins.win`): può andare in timeout o essere bloccato; i feed divulgativi sono opzionali e non incidono sulla parte scientifica.
+- **OpenAlex senza chiave API** ha un budget giornaliero legato all'IP di chi lo interroga (il runner di GitHub Actions, oppure il visitatore nel fallback live): se esaurito (HTTP 429 con attesa lunga) lo snapshot contiene comunque Europe PMC e i feed RSS, e l'avviso indica il motivo. Il gestore della repository può impostare il secret `OPENALEX_API_KEY`.
+- **Snapshot orario**: dipende da GitHub Actions. I workflow schedulati possono ritardare di alcuni minuti e GitHub li sospende dopo 60 giorni senza attività nella repository; in tal caso, dopo 24 ore, il sito passa alle richieste live dal browser.
+- **Feed RSS divulgativi**: letti dal server durante l'aggiornamento (niente proxy); un feed irraggiungibile viene segnalato nel dettaglio delle fonti e non incide sulla parte scientifica.
 - **Nessuna analisi del full text**, dei dati grezzi o replica. Abstract troncati a 1500 caratteri (1200 in cache).
 - **Filtro peer-reviewed** basato sul tipo di pubblicazione dichiarato dalla banca dati.
 - **Nessun consiglio medico**: per problemi di udito rivolgersi a un medico ORL o a un audiologo.
+
+---
+
+## Modificare il sito online (senza Git)
+
+Il sito live è pubblicato da GitHub Pages a partire dal branch `main` della repository pubblica.
+
+1. Apri https://github.com/federicobera06-del/auris
+2. Apri il file da cambiare (es. `index.html`, `css/style.css`, un `js/data-*.js`) e clicca l'icona a matita (**Edit this file**).
+3. Clicca **Commit changes** direttamente su `main`: GitHub Pages ricostruisce e pubblica in circa 30–90 secondi.
+
+Per controllare l'aggiornamento orario: scheda **Actions** → *Aggiorna notizie* → *Run workflow*. `js/news-feed.js` viene riscritto dal bot a ogni esecuzione: non modificarlo a mano. Se lavori anche in locale, fai `git pull` prima di modificare, perché le modifiche online non arrivano da sole nella copia locale.
 
 ---
 
@@ -158,7 +188,8 @@ Tutti i contenuti statici sono in `js/data-*.js`: si modificano direttamente com
 - **Storia:** `data-history.js` (`AURIS.timeline`, `AURIS.history`, `AURIS.people`).
 - **Biblioteca:** `data-library.js` (`AURIS.books`, `papers`, `artists`, `videos`, `videoQueries`, `curriculum`, `newsSources`).
 - **Metodo:** `data-method.js` (`AURIS.method`: gerarchia, lettura, bandiere, checklist, punteggi, `aggregator.how/limits`, FAQ).
-- **Query e filtri delle notizie:** costanti in testa a `news.js` (`OA_QUERIES`, `EPMC_QUERY`, `RSS_FEEDS`, `CORE_JOURNALS`, `BLOCK_PATTERNS`, `ANCHORS`, `KW_ANCHOR`, `MIN_REL_SUM`, `ANCHOR_BONUS`). Dopo modifiche al filtro o alle query conviene cambiare `CACHE_KEY` (es. `v4`) per invalidare le cache vecchie nei browser.
+- **Query e filtri delle notizie:** costanti in testa a `news.js` (`OA_QUERIES`, `EPMC_QUERY`, `RSS_FEEDS`, `CORE_JOURNALS`, `BLOCK_PATTERNS`, `ANCHORS`, `KW_ANCHOR`, `MIN_REL_SUM`, `ANCHOR_BONUS`). Dopo modifiche al filtro o alle query conviene cambiare `CACHE_KEY` (es. `v4`) per invalidare le cache vecchie nei browser e avviare a mano il workflow per rigenerare lo snapshot.
+- **Feed delle notizie:** `scripts/update-news.js` (Node 20, nessuna dipendenza: usa `fetch` nativo) può essere eseguito anche in locale con `node scripts/update-news.js` per provarlo prima del push; riscrive `js/news-feed.js`.
 - **Nuove àncore:** aggiungere a `ANCHORS` espressioni specifiche (evitando parole generiche); se il contesto è ambiguo usare `{ re, ctx }` o `{ re, not }`.
 
 ### Verifica manuale consigliata dopo una modifica
@@ -168,6 +199,7 @@ Tutti i contenuti statici sono in `js/data-*.js`: si modificano direttamente com
 3. In Notizie: aggiornamento, ricerca, filtri, dettaglio, salvataggio, dettaglio delle fonti.
 4. In Laboratorio: avviare almeno un esperimento e verificare il suono.
 5. Con la rete disattivata: contenuti statici e Laboratorio devono funzionare; Notizie mostra cache o voci di riferimento.
+6. Dopo una modifica alle notizie: lanciare a mano il workflow *Aggiorna notizie*, controllare nel log di `update-news.js` lo stato di OpenAlex, Europe PMC e RSS e verificare sul sito live data di aggiornamento, numero di voci e avvisi.
 
 I test end-to-end usati in sviluppo (Chrome headless via CDP: logica del mock `fetch`, regressione del filtro su un corpus di titoli/abstract, UI, overflow mobile) sono strumenti esterni alla cartella del sito e non sono necessari per l'uso.
 
