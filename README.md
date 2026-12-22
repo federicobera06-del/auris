@@ -12,7 +12,7 @@ Nessun build step, nessuna dipendenza, nessun account, nessun cookie e nessun tr
 
 - **Da disco (offline):** apri `index.html` in un browser moderno (Chrome, Edge, Firefox). Tutti i contenuti didattici e il Laboratorio funzionano da `file://`; senza rete le Notizie mostrano l'ultima cache disponibile o alcune voci di riferimento verificate.
 - **Da server statico (opzionale):** servi la cartella con qualunque server HTTP (es. `python -m http.server` o l'estensione Live Server di VS Code) e apri `http://localhost:8000`.
-- **Audio:** il motore Web Audio parte al primo gesto dell'utente (un clic o un tasto): drone di fondo wavetable attivo di default, transizioni in FM, filtro master in alto a destra e mixer nel pannello audio. Tutto è sintetizzato in tempo reale: nessun file audio esterno.
+- **Audio:** il motore Web Audio parte al primo gesto dell'utente (un clic o un tasto): drone di fondo wavetable attivo di default, transizioni in FM, filtro master in alto a destra e mixer nel pannello audio. Drone e suoni dell'interfaccia si accendono e spengono separatamente dal pannello; il pulsante audio spegne tutto. Tutto è sintetizzato in tempo reale: nessun file audio esterno, con un profilo più leggero sui dispositivi mobili.
 
 ## Struttura del progetto
 
@@ -130,7 +130,8 @@ Ogni voce riceve un punteggio 0–100 (fascia: Solido 80–100, Affidabile 65–
 
 `js/audio.js` usa la Web Audio API senza campioni esterni:
 
-- **drone di fondo wavetable** (attivo di default, disattivabile dal pannello o dal pulsante audio): tre voci con tabelle d'onda (`PeriodicWave`) che sfumano lentamente tra timbri diversi, filtro che respira, deriva di intonazione e **tre note sempre distinte che circolano** tra i gradi della scala, con glide breve (0,45–0,6 s al cambio pagina o di scala, 0,55–0,9 s a ogni rotazione di nota);
+- **drone di fondo wavetable** (attivo di default, con interruttore dedicato nel pannello): tre voci con tabelle d'onda (`PeriodicWave`) che sfumano lentamente tra timbri diversi, filtro che respira, deriva di intonazione e **tre note sempre distinte che circolano** tra i gradi della scala, con glide breve (0,45–0,6 s al cambio pagina o di scala, 0,55–0,9 s a ogni rotazione di nota);
+- **due interruttori indipendenti** nel pannello audio: *Suoni dell'interfaccia* spegne solo transizioni, clic, hover e notifiche sonore (drone, Laboratorio e «Prova suono» restano attivi), *Drone di fondo* spegne solo il drone wavetable (i suoni dell'interfaccia restano attivi). Il pulsante audio nella barra resta il master on/off di tutto;
 - **scale**: a ogni cambio pagina il drone sceglie una nuova scala a caso tra 16 scale (ionica, dorica, frigia, lidia, misolidia, eolia, locria, pentatoniche maggiore/minore, blues, esatonica, minore armonica/melodica, diminuita, hirajoshi, miyako-bushi). Dalle impostazioni si può forzare una singola scala (default: *Random*);
 - **suoni dell'interfaccia in sintesi FM**: carrier + due modulatori con indici alti e rapporti non interi (timbri bellici/metallici con attacco brillante e coda morbida); niente sinusoidi pure;
 - **filtro master** in alto a destra: passa-basso, passa-alto o passa-banda con taglio regolabile (80 Hz–16 kHz) e risonanza, applicato a drone, transizioni e Laboratorio;
@@ -138,7 +139,8 @@ Ogni voce riceve un punteggio 0–100 (fascia: Solido 80–100, Affidabile 65–
 - **effetti** (sezione dedicata del pannello audio, mandata post-filtro su tutto il segnale): bit crush leggero (quantizzazione a 7 bit del solo drone), **riverbero plate** (risposta all'impulso densa e luminosa generata al volo, con coda che si scurisce) e **delay tape** (due testine a 0,88× e 1,18× del tempo scelto tra 120 e 750 ms, ripetizioni passate in un passa-basso con saturazione morbida e feedback, più wow lento e flutter rapido sul tempo di ritardo);
 - **modulazione** (sezione dedicata del pannello audio): due LFO, ciascuno commutabile tra **sinusoidale** e **sample & hold** (valori casuali a gradini), con velocità 0,05–12 Hz e profondità 0–100%. Il **LFO 1** sposta il taglio del filtro in ottave (±3 ottave al 100%), il **LFO 2** modula l'amplificazione dell'intero segnale (tremolo, tra `1 − profondità` e 1);
 - riverbero sintetico per i suoni FM, compressione di sicurezza, limiti di guadagno; le animazioni CSS rispettano `prefers-reduced-motion`;
-- API di basso livello (`voice`, `noise`, `ctx`, `setLfo`, `setPlateLevel`, `setDelayLevel`, `setDelayTime`) usata dagli esperimenti del Laboratorio.
+- **profilo leggero per dispositivi mobili** (rilevati da user agent o touch su Mac): `latencyHint: "playback"` per buffer più larghi, risposte all'impulso più corte (riverbero UI 1,1 s, plate 1,05 s), niente oversampling su bit crush e saturazione del delay, 16 parziali invece di 32 nelle wavetable, buffer di rumore da 1,2 s; l'audio si sospende quando la pagina è nascosta e riprende al ritorno o al primo tocco, evitando glitch e distorsioni da CPU;
+- API di basso livello (`voice`, `noise`, `ctx`, `setLfo`, `setPlateLevel`, `setDelayLevel`, `setDelayTime`, `setUiSounds`, `lite`) usata dagli esperimenti del Laboratorio.
 
 Il Laboratorio offre 9 esperimenti dimostrativi (battimenti e rugosità, scala di Shepard, glissando di Shepard-Risset, mascheramento, localizzazione binaurale, ecc.). Sono dimostrazioni didattiche non calibrate in dB HL: **non sono test clinici** e non diagnosticano nulla.
 
@@ -151,7 +153,7 @@ Nessun dato personale viene raccolto o inviato. Le richieste alle fonti pubblich
 | Chiave | Contenuto |
 |---|---|
 | `auris.news.cache.v3` | cache delle notizie (voci + stato delle fonti) |
-| `auris.settings.v1` | impostazioni (audio, volume, drone, mixer, effetti, LFO, scala, filtro, feed RSS) |
+| `auris.settings.v1` | impostazioni (audio, volume, drone di fondo, suoni dell'interfaccia, mixer, effetti, LFO, scala, filtro, feed RSS) |
 | `auris.progress.v1` | progressi di studio, segnalibri, voci salvate |
 | `auris.checklist.v1` | spunte della checklist del Metodo |
 

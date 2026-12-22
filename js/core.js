@@ -33,7 +33,7 @@
   var SETTINGS_KEY = "auris.settings.v1", PROGRESS_KEY = "auris.progress.v1";
   var AUDIO_VERSION = 2;
   var settings = {
-    audio: true, volume: 0.55, ambience: true, audioVersion: AUDIO_VERSION,
+    audio: true, volume: 0.55, ambience: true, uiSounds: true, audioVersion: AUDIO_VERSION,
     droneLevel: 0.55, crushLevel: 0.12, binauralLevel: 0.25, beatRate: 6, scale: "random",
     filterOn: true, filterType: "lowpass", filterFreq: 1, filterQ: 0.7,
     plateLevel: 0.16, delayLevel: 0.14, delayTime: 0.36,
@@ -125,7 +125,7 @@
     var on = !!(A.enabled && A.ctx);
     var b = qs("#btn-audio"); if (b) { b.classList.toggle("is-on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
     var l = qs("#audio-label"); if (l) l.textContent = on ? "Audio attivo" : "Audio spento";
-    var s = qs("#opt-sound"); if (s) s.checked = !!settings.audio;
+    var s = qs("#opt-sound"); if (s) s.checked = settings.uiSounds !== false;
     var v = qs("#vol"); if (v) v.value = settings.volume;
     var vo = qs("#vol-out"); if (vo) vo.textContent = pct(settings.volume);
     var am = qs("#opt-amb"); if (am) am.checked = !!settings.ambience;
@@ -171,6 +171,7 @@
   }
   function applyAudioSettings() {
     A.setVolume(settings.volume);
+    A.setUiSounds(settings.uiSounds !== false);
     A.setDroneLevel(settings.droneLevel);
     A.setCrushLevel(settings.crushLevel);
     A.setBinauralLevel(settings.binauralLevel);
@@ -216,7 +217,7 @@
     document.addEventListener("auris:drone", function () { syncAudioUI(); });
 
     var btn = qs("#btn-audio"); if (btn) btn.addEventListener("click", function () {
-      if (A.enabled && A.ctx) { disableAudio(); syncAudioUI(); toast("Audio dell'interfaccia disattivato."); }
+      if (A.enabled && A.ctx) { disableAudio(); syncAudioUI(); toast("Audio spento: drone e suoni dell'interfaccia disattivati."); }
       else { if (enableAudio(false)) toast("Audio attivo: drone, transizioni FM e mixer. Regola tutto dal pannello."); }
     });
     var cfg = qs("#btn-audio-cfg"), panel = qs("#audio-panel");
@@ -251,16 +252,28 @@
       if (!inPanel && !onBtn) closePanels();
     });
 
-    var s = qs("#opt-sound"); if (s) s.addEventListener("change", function () { if (s.checked) enableAudio(false); else disableAudio(); });
+    var s = qs("#opt-sound"); if (s) s.addEventListener("change", function () {
+      /* disattiva/attiva SOLO i suoni dell'interfaccia: il drone resta com'è */
+      settings.uiSounds = !!s.checked; saveSettings();
+      A.setUiSounds(settings.uiSounds);
+      if (settings.uiSounds) {
+        if (!(A.enabled && A.ctx)) enableAudio(false);
+        else A.ui("toggleOn");
+      }
+      syncAudioUI();
+    });
     var vol = qs("#vol"); if (vol) vol.addEventListener("input", function () {
       settings.volume = clamp01(vol.value); A.setVolume(settings.volume);
       var vo = qs("#vol-out"); if (vo) vo.textContent = pct(settings.volume); saveSettings();
     });
     var amb = qs("#opt-amb"); if (amb) amb.addEventListener("change", function () {
-      settings.ambience = amb.checked; saveSettings();
-      if (amb.checked && !(A.enabled && A.ctx)) { settings.ambience = true; enableAudio(false); A.setAmbience(true); }
-      else A.setAmbience(amb.checked);
-      A.ui("select");
+      /* disattiva/attiva SOLO il drone: gli altri suoni restano com'erano */
+      settings.ambience = !!amb.checked; saveSettings();
+      if (settings.ambience && !(A.enabled && A.ctx)) { enableAudio(false); A.setAmbience(true); }
+      else {
+        A.setAmbience(settings.ambience);
+        if (A.enabled && A.ctx) A.ui(settings.ambience ? "toggleOn" : "toggleOff");
+      }
       syncAudioUI();
     });
 
@@ -535,6 +548,7 @@
     }
     if (typeof settings.volume !== "number") settings.volume = 0.55;
     settings.volume = clamp01(settings.volume);
+    if (typeof settings.uiSounds !== "boolean") settings.uiSounds = true;
     settings.droneLevel = clamp01(settings.droneLevel == null ? 0.55 : settings.droneLevel);
     settings.crushLevel = clamp01(settings.crushLevel == null ? 0.12 : settings.crushLevel);
     settings.binauralLevel = clamp01(settings.binauralLevel == null ? 0.25 : settings.binauralLevel);
