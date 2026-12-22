@@ -10,7 +10,8 @@
  *  - riverbero sintetico e limiti di guadagno
  *  - accensione separata di drone e suoni dell'interfaccia
  *  - profilo leggero per dispositivi mobili (IR più corte, niente oversampling,
- *    latencyHint "playback", sospensione in background e ripresa al gesto)
+ *    buffer molto ampio con latencyHint numerico, sospensione in background
+ *    e ripresa al gesto)
  *  - API di basso livello usata dal Laboratorio (voice, noise, ctx)
  * Nessun campione esterno: tutto è sintetizzato, funziona offline.
  */
@@ -22,6 +23,11 @@ window.AurisAudio = (function () {
   var IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle|Opera Mini/i.test(navigator.userAgent || "") ||
     (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ""));
   var LITE = IS_MOBILE;
+  /* Mobile: si chiedono 400 ms di latenza di uscita, così il browser allarga
+     molto il buffer audio e la CPU ha più tempo per calcolare i campioni
+     (meno glitch e distorsioni). In assenza di supporto si ripiega su
+     "playback" e poi sul contesto predefinito. */
+  var MOBILE_LATENCY = 0.4;
 
   var A = {
     ctx: null, master: null, ampMod: null, comp: null, wetIn: null, wetGain: null, dry: null,
@@ -85,8 +91,17 @@ window.AurisAudio = (function () {
     if (A.ctx) return A.ctx;
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    try { A.ctx = new AC({ latencyHint: LITE ? "playback" : "interactive" }); }
-    catch (e1) { try { A.ctx = new AC(); } catch (e2) { return null; } }
+    if (LITE) {
+      try { A.ctx = new AC({ latencyHint: MOBILE_LATENCY }); }
+      catch (e1) {
+        try { A.ctx = new AC({ latencyHint: "playback" }); }
+        catch (e2) { try { A.ctx = new AC(); } catch (e3) { return null; } }
+      }
+    } else {
+      try { A.ctx = new AC({ latencyHint: "interactive" }); }
+      catch (e1) { try { A.ctx = new AC(); } catch (e2) { return null; } }
+    }
+    if (!A.ctx) return null;
     var c = A.ctx;
 
     A.comp = c.createDynamicsCompressor();
