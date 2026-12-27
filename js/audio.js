@@ -4,16 +4,19 @@
  *    (cambia a ogni pagina; random di default, forzabile dalle impostazioni)
  *  - sonorizzazione delle transizioni con sintesi FM a modulazione forte
  *  - catena master: amplificazione (LFO 2) → filtro (LFO 1) → compressore → uscita
- *  - effetti post-filtro: riverbero plate, delay tape (con feedback, saturazione, wow/flutter)
+ *  - effetti post-filtro: riverbero plate, delay tape (con feedback, saturazione, wow/flutter;
+ *    il cambio del tempo fa scivolare il ritardo con una rampa a velocità limitata, senza click)
  *  - mixer: drone, bit crush leggero sul drone, generatore di battimenti binaurali
  *  - due LFO (sinusoidale o sample & hold): uno modula il filtro, l'altro l'amplificazione
  *  - riverbero sintetico e limiti di guadagno
  *  - accensione separata di drone e suoni dell'interfaccia
+ *  - bus pulito del Laboratorio: diretto all'uscita, fuori da filtro master, effetti,
+ *    bit crush e LFO; segue soltanto il volume generale e l'accensione dell'audio
  *  - profilo leggero per dispositivi mobili (motore a 24 kHz, riverberi
  *    algoritmici senza convoluzione, LFO e drone con meno oscillatori,
  *    FM a un modulatore, buffer molto ampio con latencyHint numerico,
  *    sospensione in background e ripresa al gesto)
- *  - API di basso livello usata dal Laboratorio (voice, noise, ctx)
+ *  - API di basso livello usata dal Laboratorio (ctx, labIn, panNode, noiseBuffer, ui)
  * Nessun campione esterno: tutto è sintetizzato, funziona offline.
  */
 window.AurisAudio = (function () {
@@ -58,6 +61,8 @@ window.AurisAudio = (function () {
   var LFO1_CENTS = 3600;         // LFO 1: profondità 100% = ±3 ottave sul taglio del filtro
   var LFO_RATE_MIN = 0.05, LFO_RATE_MAX = 12;
   var FX_PLATE = 0.7, FX_DELAY = 0.75; // coefficienti di mandata dei due effetti
+  var TAPE_MAX_DELAY = 1.05;           // ritardo massimo delle testine (s)
+  var TAPE_RATE_MAX = 0.5;             // velocità massima di scivolamento del ritardo (s/s)
 
   /* ------------------------------------------------------------- scale */
   var SCALES = [
@@ -135,6 +140,14 @@ window.AurisAudio = (function () {
     A.master.gain.value = 0.0001;
     A.master.connect(A.ampMod);
 
+    // bus pulito del Laboratorio: gli esperimenti vanno dritti all'uscita,
+    // senza LFO, filtro master, riverbero, delay o bit crush, altrimenti
+    // mascheramento, battimenti e soglie non si possono osservare. Segue
+    // soltanto il volume generale e l'accensione dell'audio.
+    A.labIn = c.createGain(); A.labIn.gain.value = 1;
+    A.labGain = c.createGain(); A.labGain.gain.value = 0.0001;
+    A.labIn.connect(A.labGain); A.labGain.connect(c.destination);
+
     A.dry = c.createGain(); A.dry.gain.value = 0.92; A.dry.connect(A.master);
 
     // riverbero sintetico per i suoni dell'interfaccia: convoluzione sul
@@ -192,28 +205,67 @@ window.AurisAudio = (function () {
     A.delayGain.connect(A.comp);
     A.filterNode.connect(A.delayIn);
     var tapeShape = tapeCurve();
-    var tapeLines = [];
-    [[0.88, -0.72], [1.18, 0.72]].forEach(function (spec) {
-      var dl = c.createDelay(2.0);
-      dl.delayTime.value = clamp(A.delayTime * spec[0], 0.01, 1.95);
-      var fbLp = c.createBiquadFilter(); fbLp.type = "lowpass"; fbLp.frequency.value = 2300; fbLp.Q.value = 0.4;
-      var fbShape = c.createWaveShaper(); fbShape.curve = tapeShape; fbShape.oversample = LITE ? "none" : "2x";
-      var fbGain = c.createGain(); fbGain.gain.value = 0.42;
-      var p = panNode(spec[1]);
-      A.delayIn.connect(dl);
-      dl.connect(fbLp); fbLp.connect(fbShape); fbShape.connect(fbGain); fbGain.connect(dl);
-      dl.connect(p); p.connect(A.delayGain);
-      tapeLines.push({ delay: dl, base: spec[0], pan: p });
-    });
-    // wow lento e flutter rapido sulle due testine
+
+    // wow lento e flutter rapido sulle testine
     var wow = c.createOscillator(); wow.type = "sine"; wow.frequency.value = 0.33;
     var wowG = c.createGain(); wowG.gain.value = 0.0024;
     var flut = c.createOscillator(); flut.type = "sine"; flut.frequency.value = 6.3;
     var flutG = c.createGain(); flutG.gain.value = 0.00022;
     wow.connect(wowG); flut.connect(flutG);
     wow.start(); flut.start();
-    tapeLines.forEach(function (ln) { wowG.connect(ln.delay.delayTime); flutG.connect(ln.delay.delayTime); });
-    A._tape = { lines: tapeLines, wow: wow, flutter: flut };
+    A._tape = { heads: [], wow: wow, flutter: flut, wowG: wowG, flutG: flutG };
+
+    /* Testine del delay tape: ritardo, anello di feedback filtrato e saturato,
+       pan. Il cambio del tempo non salta mai il puntatore di lettura: il
+       ritardo scivola al nuovo valore con una rampa lineare a velocità
+       limitata (TAPE_RATE_MAX), come un nastro che cambia passo. Così non ci
+       sono click: al massimo un breve glissando di intonazione, e la rampa
+       resta continua anche trascinando il cursore (una rampa alla volta). */
+    function makeTapeLine(spec, d) {
+      var dl = c.createDelay(TAPE_MAX_DELAY);
+      var nominal = clamp(d * spec.base, 0.01, TAPE_MAX_DELAY - 0.05);
+      dl.delayTime.value = nominal;
+      var fbLp = c.createBiquadFilter(); fbLp.type = "lowpass"; fbLp.frequency.value = 2300; fbLp.Q.value = 0.4;
+      var fbShape = c.createWaveShaper(); fbShape.curve = tapeShape; fbShape.oversample = LITE ? "none" : "2x";
+      var fbGain = c.createGain(); fbGain.gain.value = 0.42;
+      var p = panNode(spec.pan);
+      A.delayIn.connect(dl);
+      dl.connect(fbLp); fbLp.connect(fbShape); fbShape.connect(fbGain); fbGain.connect(dl);
+      dl.connect(p); p.connect(A.delayGain);
+      wowG.connect(dl.delayTime); flutG.connect(dl.delayTime);
+      return { delay: dl, base: spec.base, pan: p, nominal: nominal, rampEnd: -1, timer: null };
+    }
+    function glideTape(ln, target) {
+      var cur = ln.nominal;
+      if (Math.abs(target - cur) < 0.0005) return;
+      var t0 = now() + 0.008;
+      var dur = Math.abs(target - cur) / TAPE_RATE_MAX;
+      try {
+        ln.delay.delayTime.setValueAtTime(cur, t0);
+        ln.delay.delayTime.linearRampToValueAtTime(target, t0 + dur);
+      } catch (e) { return; }
+      ln.nominal = target;
+      ln.rampEnd = t0 + dur;
+    }
+    function retimeTape() {
+      A._tape.heads.forEach(function (ln) {
+        var target = clamp(A.delayTime * ln.base, 0.01, TAPE_MAX_DELAY - 0.05);
+        if (ln.timer) return; // già in coda: al massimo ripartirà con l'ultimo valore
+        if (now() >= ln.rampEnd + 0.01) {
+          glideTape(ln, target);
+        } else {
+          ln.timer = setTimeout(function () {
+            ln.timer = null;
+            if (!A.ready || !A._tape) return;
+            glideTape(ln, clamp(A.delayTime * ln.base, 0.01, TAPE_MAX_DELAY - 0.05));
+          }, Math.max(20, Math.ceil((ln.rampEnd + 0.02 - now()) * 1000)));
+        }
+      });
+    }
+    [{ base: 0.88, pan: -0.72 }, { base: 1.18, pan: 0.72 }].forEach(function (spec) {
+      A._tape.heads.push(makeTapeLine(spec, A.delayTime));
+    });
+    A._tape.retime = retimeTape;
 
     // due LFO: LFO 1 → taglio del filtro (in cents), LFO 2 → amplificazione.
     // Il generatore sample & hold è creato solo quando serve: sul desktop
@@ -390,9 +442,15 @@ window.AurisAudio = (function () {
       if (!A.init()) { A.enabled = false; return false; }
       if (A.ctx.state !== "running") { try { A.ctx.resume(); } catch (e) {} }
       var t = now();
+      var lvl = Math.max(0.0001, A.volume * MASTER_MAX);
       A.master.gain.cancelScheduledValues(t);
       A.master.gain.setValueAtTime(Math.max(0.0001, A.master.gain.value), t);
-      A.master.gain.exponentialRampToValueAtTime(Math.max(0.0001, A.volume * MASTER_MAX), t + 0.25);
+      A.master.gain.exponentialRampToValueAtTime(lvl, t + 0.25);
+      if (A.labGain) {
+        A.labGain.gain.cancelScheduledValues(t);
+        A.labGain.gain.setValueAtTime(Math.max(0.0001, A.labGain.gain.value), t);
+        A.labGain.gain.exponentialRampToValueAtTime(lvl, t + 0.25);
+      }
       if (A.ambience) A._startAmb();
       return true;
     } else {
@@ -401,6 +459,12 @@ window.AurisAudio = (function () {
         try {
           A.master.gain.cancelScheduledValues(t2);
           A.master.gain.setTargetAtTime(0.0001, t2, 0.05);
+        } catch (e) {}
+        try {
+          if (A.labGain) {
+            A.labGain.gain.cancelScheduledValues(t2);
+            A.labGain.gain.setTargetAtTime(0.0001, t2, 0.05);
+          }
         } catch (e) {}
       }
       A._stopAmb();
@@ -412,8 +476,13 @@ window.AurisAudio = (function () {
     A.volume = clamp(Number(v) || 0, 0, 1);
     if (A.ctx && A.enabled) {
       var t = now();
+      var lvl = Math.max(0.0001, A.volume * MASTER_MAX);
       A.master.gain.cancelScheduledValues(t);
-      A.master.gain.setTargetAtTime(Math.max(0.0001, A.volume * MASTER_MAX), t, 0.04);
+      A.master.gain.setTargetAtTime(lvl, t, 0.04);
+      if (A.labGain) {
+        A.labGain.gain.cancelScheduledValues(t);
+        A.labGain.gain.setTargetAtTime(lvl, t, 0.04);
+      }
     }
   };
 
@@ -480,17 +549,17 @@ window.AurisAudio = (function () {
     if (!A.ready) return;
     rampParam(A.plateGain, A.plateLevel * FX_PLATE);
     rampParam(A.delayGain, A.delayLevel * FX_DELAY);
-    if (A._tape) {
-      var t = now();
-      A._tape.lines.forEach(function (ln) {
-        try { ln.delay.delayTime.setTargetAtTime(clamp(A.delayTime * ln.base, 0.01, 1.9), t, 0.09); } catch (e) {}
-      });
-    }
+  }
+  /* Porta le testine del delay al tempo corrente con una rampa a velocità
+     limitata (vedi retimeTape): nessun salto, quindi nessun click. */
+  function scheduleTapeTime() {
+    if (!A.ready || !A._tape || !A._tape.retime) return;
+    A._tape.retime();
   }
 
   A.setPlateLevel = function (v) { A.plateLevel = clamp(Number(v) || 0, 0, 1); applyFx(); };
   A.setDelayLevel = function (v) { A.delayLevel = clamp(Number(v) || 0, 0, 1); applyFx(); };
-  A.setDelayTime = function (v) { A.delayTime = clamp(Number(v) || 0.36, 0.12, 0.8); applyFx(); };
+  A.setDelayTime = function (v) { A.delayTime = clamp(Number(v) || 0.36, 0.12, 0.8); scheduleTapeTime(); };
 
   /* --------------------------------------------------------------- LFO */
   function applyLfo() {

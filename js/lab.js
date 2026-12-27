@@ -413,7 +413,9 @@ window.AurisLab = (function () {
     var ctx = A.ctx;
     var out = ctx.createGain();
     out.gain.value = 0.0001;
-    out.connect(A.dry);
+    // gli esperimenti escono dal bus pulito: niente effetti né modulazione,
+    // così i fenomeni restano quelli che si vogliono dimostrare
+    out.connect(A.labIn || A.dry);
     var t = ctx.currentTime;
     try { out.gain.exponentialRampToValueAtTime(1, t + 0.04); } catch (e) { out.gain.value = 1; }
     var api = {
